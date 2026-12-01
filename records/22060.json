@@ -1,0 +1,100 @@
+{
+  "cli_args": [],
+  "created": "2026-05-16T14:49:02Z",
+  "env_vars": {},
+  "id": "22060",
+  "php_version": "8.6.0-dev",
+  "reproduction": {
+    "asan": {
+      "cli_args": [],
+      "env": {
+        "USE_ZEND_ALLOC": "0"
+      },
+      "hits": 5,
+      "sanitizer_report": {
+        "access_size": 8,
+        "access_type": "READ",
+        "bug_class": "heap-use-after-free",
+        "offset_bytes": 16,
+        "region_bytes": 56,
+        "stacks": {
+          "allocated": [
+            "#0 0x7fe635192887 in __interceptor_malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:145",
+            "#1 0x55a0da8e1d77 in __zend_malloc /work/builds/8.6/asan/src/Zend/zend_alloc.c:3543",
+            "#2 0x55a0da8d931c in _emalloc /work/builds/8.6/asan/src/Zend/zend_alloc.c:2780",
+            "#3 0x55a0db17e0ff in zend_objects_new /work/builds/8.6/asan/src/Zend/zend_objects.c:191",
+            "#4 0x55a0da9044ba in _object_and_properties_init /work/builds/8.6/asan/src/Zend/zend_API.c:1825",
+            "#5 0x55a0da9047b0 in object_init_ex /work/builds/8.6/asan/src/Zend/zend_API.c:1848",
+            "#6 0x55a0dac07f36 in ZEND_NEW_SPEC_CONST_UNUSED_HANDLER /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:11293",
+            "#7 0x55a0dae9373d in execute_ex /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:117585",
+            "#8 0x55a0daeac40b in zend_execute /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:121924",
+            "#9 0x55a0db251668 in zend_execute_script /work/builds/8.6/asan/src/Zend/zend.c:1975",
+            "#10 0x55a0da53eea6 in php_execute_script_ex /work/builds/8.6/asan/src/main/main.c:2640",
+            "#11 0x55a0da53f7cc in php_execute_script /work/builds/8.6/asan/src/main/main.c:2680",
+            "#12 0x55a0db25c2a6 in do_cli /work/builds/8.6/asan/src/sapi/cli/php_cli.c:951",
+            "#13 0x55a0db260b82 in main /work/builds/8.6/asan/src/sapi/cli/php_cli.c:1362",
+            "#14 0x7fe633890d8f in __libc_start_call_main ../sysdeps/nptl/libc_start_call_main.h:58"
+          ],
+          "fault": [
+            "#0 0x55a0dad6cce1 in ZEND_FETCH_OBJ_R_SPEC_UNUSED_CONST_INLINE_HANDLER /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:34638",
+            "#1 0x55a0daea1344 in execute_ex /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:120048",
+            "#2 0x55a0daaeac6b in zend_call_function /work/builds/8.6/asan/src/Zend/zend_execute_API.c:1014",
+            "#3 0x55a0daaecfeb in zend_call_known_function /work/builds/8.6/asan/src/Zend/zend_execute_API.c:1108",
+            "#4 0x55a0d9a91799 in spl_perform_autoload /work/builds/8.6/asan/src/ext/spl/php_spl.c:442",
+            "#5 0x55a0daaefba0 in zend_lookup_class_ex /work/builds/8.6/asan/src/Zend/zend_execute_API.c:1276",
+            "#6 0x55a0daaf3662 in zend_fetch_class_by_name /work/builds/8.6/asan/src/Zend/zend_execute_API.c:1799",
+            "#7 0x55a0dac07a46 in ZEND_NEW_SPEC_CONST_UNUSED_HANDLER /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:11275",
+            "#8 0x55a0dae9373d in execute_ex /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:117585",
+            "#9 0x55a0daeac40b in zend_execute /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:121924",
+            "#10 0x55a0db251668 in zend_execute_script /work/builds/8.6/asan/src/Zend/zend.c:1975",
+            "#11 0x55a0da53eea6 in php_execute_script_ex /work/builds/8.6/asan/src/main/main.c:2640",
+            "#12 0x55a0da53f7cc in php_execute_script /work/builds/8.6/asan/src/main/main.c:2680",
+            "#13 0x55a0db25c2a6 in do_cli /work/builds/8.6/asan/src/sapi/cli/php_cli.c:951",
+            "#14 0x55a0db260b82 in main /work/builds/8.6/asan/src/sapi/cli/php_cli.c:1362",
+            "#15 0x7fe633890d8f in __libc_start_call_main ../sysdeps/nptl/libc_start_call_main.h:58",
+            "#16 0x7fe633890e3f in __libc_start_main_impl ../csu/libc-start.c:392",
+            "#17 0x55a0d7a0f454 in _start (/work/builds/8.6/asan/src/sapi/cli/php+0x520f454)"
+          ],
+          "freed": [
+            "#0 0x7fe635192537 in __interceptor_free ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:127",
+            "#1 0x55a0da8e1eda in __zend_free /work/builds/8.6/asan/src/Zend/zend_alloc.c:3571",
+            "#2 0x55a0da8d9615 in _efree /work/builds/8.6/asan/src/Zend/zend_alloc.c:2790",
+            "#3 0x55a0db177f0f in zend_objects_store_del /work/builds/8.6/asan/src/Zend/zend_objects_API.c:200",
+            "#4 0x55a0db2174ab in rc_dtor_func /work/builds/8.6/asan/src/Zend/zend_variables.c:57",
+            "#5 0x55a0daf07a9f in i_zval_ptr_dtor /work/builds/8.6/asan/src/Zend/zend_variables.h:45",
+            "#6 0x55a0daf27fc7 in zend_array_destroy /work/builds/8.6/asan/src/Zend/zend_hash.c:1837",
+            "#7 0x55a0db2174ab in rc_dtor_func /work/builds/8.6/asan/src/Zend/zend_variables.c:57",
+            "#8 0x55a0daafa2aa in zval_ptr_dtor_nogc /work/builds/8.6/asan/src/Zend/zend_variables.h:36",
+            "#9 0x55a0dab01a56 in zend_vm_stack_free_args /work/builds/8.6/asan/src/Zend/zend_execute.h:405",
+            "#10 0x55a0dab656c6 in ZEND_DO_ICALL_SPEC_RETVAL_UNUSED_HANDLER /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:1374",
+            "#11 0x55a0dae8bf51 in execute_ex /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:116436",
+            "#12 0x55a0daaeac6b in zend_call_function /work/builds/8.6/asan/src/Zend/zend_execute_API.c:1014",
+            "#13 0x55a0daaecfeb in zend_call_known_function /work/builds/8.6/asan/src/Zend/zend_execute_API.c:1108",
+            "#14 0x55a0d9a91799 in spl_perform_autoload /work/builds/8.6/asan/src/ext/spl/php_spl.c:442",
+            "#15 0x55a0daaefba0 in zend_lookup_class_ex /work/builds/8.6/asan/src/Zend/zend_execute_API.c:1276",
+            "#16 0x55a0daaf3662 in zend_fetch_class_by_name /work/builds/8.6/asan/src/Zend/zend_execute_API.c:1799",
+            "#17 0x55a0dac07a46 in ZEND_NEW_SPEC_CONST_UNUSED_HANDLER /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:11275",
+            "#18 0x55a0dae9373d in execute_ex /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:117585",
+            "#19 0x55a0daeac40b in zend_execute /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:121924",
+            "#20 0x55a0db251668 in zend_execute_script /work/builds/8.6/asan/src/Zend/zend.c:1975",
+            "#21 0x55a0da53eea6 in php_execute_script_ex /work/builds/8.6/asan/src/main/main.c:2640",
+            "#22 0x55a0da53f7cc in php_execute_script /work/builds/8.6/asan/src/main/main.c:2680",
+            "#23 0x55a0db25c2a6 in do_cli /work/builds/8.6/asan/src/sapi/cli/php_cli.c:951",
+            "#24 0x55a0db260b82 in main /work/builds/8.6/asan/src/sapi/cli/php_cli.c:1362",
+            "#25 0x7fe633890d8f in __libc_start_call_main ../sysdeps/nptl/libc_start_call_main.h:58"
+          ]
+        }
+      },
+      "trigger_rate": 1.0
+    },
+    "n_runs": 5,
+    "release": {
+      "cli_args": [],
+      "crash_rate": 0.8,
+      "crashed": true,
+      "crashes": 4,
+      "env": {}
+    }
+  },
+  "testcase_path": "records/testcases/22060.php"
+}

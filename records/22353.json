@@ -1,0 +1,27 @@
+{
+  "cli_args": [],
+  "created": "2026-06-17T10:37:17Z",
+  "env_vars": {},
+  "id": "22353",
+  "php_version": "8.6.0-dev",
+  "reproduction": {
+    "asan": {
+      "cli_args": [],
+      "env": {
+        "USE_ZEND_ALLOC": "0"
+      },
+      "hits": 0,
+      "sanitizer_report": null,
+      "trigger_rate": 0.0
+    },
+    "n_runs": 5,
+    "release": {
+      "cli_args": [],
+      "crash_rate": 0.0,
+      "crashed": false,
+      "crashes": 0,
+      "env": {}
+    }
+  },
+  "testcase_path": "records/testcases/22353.php"
+}

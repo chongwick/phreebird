@@ -1,0 +1,8 @@
+{
+  "cli_args": [],
+  "created": "2026-04-28T11:27:25Z",
+  "env_vars": {},
+  "id": "21897",
+  "php_version": "8.5.5-dev",
+  "testcase_path": "records/testcases/21897.php"
+}

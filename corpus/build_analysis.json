@@ -1,0 +1,869 @@
+{
+  "summary": {
+    "total_entries": 100,
+    "entries_with_versions": 100,
+    "entries_without_versions": 0,
+    "unique_concrete_versions": [
+      "5.0-dev",
+      "5.5-dev",
+      "7.0-dev",
+      "7.29.0",
+      "8.0.22",
+      "8.0.23",
+      "8.1.11",
+      "8.1.6",
+      "8.2.34",
+      "8.3.15",
+      "8.3.22",
+      "8.3.27",
+      "8.3.29",
+      "8.3.3",
+      "8.3.35",
+      "8.3.36",
+      "8.4.0-dev",
+      "8.4.1",
+      "8.4.11",
+      "8.4.12",
+      "8.4.14",
+      "8.4.20",
+      "8.4.22",
+      "8.4.26",
+      "8.4.27",
+      "8.4.27-dev",
+      "8.4.28-dev",
+      "8.5.0-dev",
+      "8.5.11",
+      "8.5.12",
+      "8.5.2",
+      "8.5.4",
+      "8.5.5-dev",
+      "8.5.6",
+      "8.6.0",
+      "8.6.0-dev",
+      "8.7-dev",
+      "8.7.0-dev",
+      "master"
+    ],
+    "unique_stream_wildcards": [
+      "5.12.x",
+      "5.2.x",
+      "5.6.x",
+      "8.1.x",
+      "8.3.x",
+      "8.4.x",
+      "8.5.x",
+      "8.6.x"
+    ],
+    "minimum_build_set": [
+      {
+        "build": "8.6.0",
+        "covers_count": 36,
+        "covers": [
+          "20352.md",
+          "20482.md",
+          "20518.md",
+          "20563.md",
+          "20566.md",
+          "20578.md",
+          "20613.md",
+          "20856.md",
+          "20872.md",
+          "20877.md",
+          "21419.md",
+          "21499.md",
+          "22060.md",
+          "22061.md",
+          "22062.md",
+          "22063.md",
+          "22122.md",
+          "22257.md",
+          "22353.md",
+          "22480.md",
+          "22678.md",
+          "22844.md",
+          "23259.md",
+          "23262.md",
+          "23264.md",
+          "23418.md",
+          "23722.md",
+          "23723.md",
+          "23724.md",
+          "23725.md",
+          "23729.md",
+          "23730.md",
+          "23732.md",
+          "23811.md",
+          "25172.md",
+          "25528.md"
+        ]
+      },
+      {
+        "build": "8.5.11",
+        "covers_count": 26,
+        "covers": [
+          "16589.md",
+          "16590.md",
+          "16595.md",
+          "16646.md",
+          "16648.md",
+          "16649.md",
+          "17851.md",
+          "19945.md",
+          "20088.md",
+          "21454.md",
+          "21504.md",
+          "21776.md",
+          "21897.md",
+          "21898.md",
+          "22077.md",
+          "22419.md",
+          "24050.md",
+          "24373.md",
+          "24481.md",
+          "24523.md",
+          "24530.md",
+          "24532.md",
+          "24701.md",
+          "24763.md",
+          "25466.md",
+          "25723.md"
+        ]
+      },
+      {
+        "build": "8.4.11",
+        "covers_count": 21,
+        "covers": [
+          "13230.md",
+          "15836.md",
+          "16321.md",
+          "17037.md",
+          "17047.md",
+          "17188.md",
+          "17189.md",
+          "19484.md",
+          "19698.md",
+          "20440.md",
+          "21927.md",
+          "21995.md",
+          "22397.md",
+          "22895.md",
+          "23204.md",
+          "23353.md",
+          "23385.md",
+          "23400.md",
+          "24672.md",
+          "24728.md",
+          "24731.md"
+        ]
+      },
+      {
+        "build": "8.3.22",
+        "covers_count": 9,
+        "covers": [
+          "13648.md",
+          "16727.md",
+          "18209.md",
+          "18833.md",
+          "19326.md",
+          "20183.md",
+          "20815.md",
+          "23352.md",
+          "25722.md"
+        ]
+      },
+      {
+        "build": "8.7.0-dev",
+        "covers_count": 5,
+        "covers": [
+          "23923.md",
+          "24989.md",
+          "25090.md",
+          "25091.md",
+          "25092.md"
+        ]
+      },
+      {
+        "build": "8.1.11",
+        "covers_count": 3,
+        "covers": [
+          "11960.md",
+          "8739.md",
+          "9396.md"
+        ]
+      }
+    ],
+    "uncovered_entries": [],
+    "entries_without_version_mention": []
+  },
+  "per_entry": {
+    "11960.md": {
+      "concrete": [],
+      "streams": [
+        "8.1.x"
+      ]
+    },
+    "13230.md": {
+      "concrete": [
+        "8.4.0-dev"
+      ],
+      "streams": []
+    },
+    "13648.md": {
+      "concrete": [
+        "8.3.3"
+      ],
+      "streams": []
+    },
+    "15836.md": {
+      "concrete": [
+        "8.4.0-dev"
+      ],
+      "streams": []
+    },
+    "16321.md": {
+      "concrete": [
+        "8.4.0-dev"
+      ],
+      "streams": []
+    },
+    "16589.md": {
+      "concrete": [
+        "8.5.0-dev"
+      ],
+      "streams": []
+    },
+    "16590.md": {
+      "concrete": [
+        "8.5.0-dev"
+      ],
+      "streams": []
+    },
+    "16595.md": {
+      "concrete": [
+        "8.5.0-dev"
+      ],
+      "streams": []
+    },
+    "16646.md": {
+      "concrete": [
+        "8.5.0-dev"
+      ],
+      "streams": []
+    },
+    "16648.md": {
+      "concrete": [
+        "8.5.0-dev"
+      ],
+      "streams": []
+    },
+    "16649.md": {
+      "concrete": [
+        "8.5.0-dev"
+      ],
+      "streams": []
+    },
+    "16727.md": {
+      "concrete": [
+        "8.3.15"
+      ],
+      "streams": []
+    },
+    "17037.md": {
+      "concrete": [
+        "8.4.1"
+      ],
+      "streams": []
+    },
+    "17047.md": {
+      "concrete": [
+        "8.4.1"
+      ],
+      "streams": []
+    },
+    "17188.md": {
+      "concrete": [
+        "8.4.1"
+      ],
+      "streams": []
+    },
+    "17189.md": {
+      "concrete": [
+        "8.4.1"
+      ],
+      "streams": []
+    },
+    "17851.md": {
+      "concrete": [],
+      "streams": [
+        "8.5.x"
+      ]
+    },
+    "18209.md": {
+      "concrete": [],
+      "streams": [
+        "8.3.x"
+      ]
+    },
+    "18833.md": {
+      "concrete": [
+        "8.3.22"
+      ],
+      "streams": []
+    },
+    "19326.md": {
+      "concrete": [],
+      "streams": [
+        "8.3.x"
+      ]
+    },
+    "19484.md": {
+      "concrete": [
+        "8.4.11"
+      ],
+      "streams": []
+    },
+    "19698.md": {
+      "concrete": [
+        "8.4.12"
+      ],
+      "streams": []
+    },
+    "19945.md": {
+      "concrete": [
+        "8.5.0-dev"
+      ],
+      "streams": []
+    },
+    "20088.md": {
+      "concrete": [
+        "5.0-dev",
+        "8.5.0-dev"
+      ],
+      "streams": []
+    },
+    "20183.md": {
+      "concrete": [],
+      "streams": [
+        "8.3.x"
+      ]
+    },
+    "20352.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "20440.md": {
+      "concrete": [
+        "8.3.27",
+        "8.4.14"
+      ],
+      "streams": [
+        "8.3.x",
+        "8.4.x"
+      ]
+    },
+    "20482.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "20518.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "20563.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "20566.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "20578.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "20613.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "20815.md": {
+      "concrete": [
+        "7.29.0",
+        "8.3.29"
+      ],
+      "streams": [
+        "8.3.x"
+      ]
+    },
+    "20856.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "20872.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "20877.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "21419.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "21454.md": {
+      "concrete": [
+        "8.5.2"
+      ],
+      "streams": [
+        "5.2.x"
+      ]
+    },
+    "21499.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "21504.md": {
+      "concrete": [
+        "5.5-dev",
+        "8.5.5-dev"
+      ],
+      "streams": []
+    },
+    "21776.md": {
+      "concrete": [],
+      "streams": [
+        "8.5.x"
+      ]
+    },
+    "21897.md": {
+      "concrete": [
+        "5.5-dev",
+        "8.5.5-dev"
+      ],
+      "streams": []
+    },
+    "21898.md": {
+      "concrete": [
+        "5.5-dev",
+        "8.5.5-dev"
+      ],
+      "streams": []
+    },
+    "21927.md": {
+      "concrete": [],
+      "streams": [
+        "8.4.x"
+      ]
+    },
+    "21995.md": {
+      "concrete": [
+        "8.4.20"
+      ],
+      "streams": [
+        "8.4.x"
+      ]
+    },
+    "22060.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "22061.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "22062.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "22063.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "22077.md": {
+      "concrete": [
+        "8.5.6"
+      ],
+      "streams": [
+        "5.6.x"
+      ]
+    },
+    "22122.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "22257.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "22353.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "22397.md": {
+      "concrete": [],
+      "streams": [
+        "8.4.x"
+      ]
+    },
+    "22419.md": {
+      "concrete": [],
+      "streams": [
+        "8.5.x"
+      ]
+    },
+    "22480.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "22678.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "22844.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "22895.md": {
+      "concrete": [
+        "8.4.20"
+      ],
+      "streams": []
+    },
+    "23204.md": {
+      "concrete": [],
+      "streams": [
+        "8.4.x"
+      ]
+    },
+    "23259.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "23262.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "23264.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "23352.md": {
+      "concrete": [
+        "master"
+      ],
+      "streams": [
+        "8.3.x"
+      ]
+    },
+    "23353.md": {
+      "concrete": [],
+      "streams": [
+        "8.3.x",
+        "8.4.x"
+      ]
+    },
+    "23385.md": {
+      "concrete": [],
+      "streams": [
+        "8.4.x"
+      ]
+    },
+    "23400.md": {
+      "concrete": [
+        "8.4.22"
+      ],
+      "streams": []
+    },
+    "23418.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "23722.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "23723.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "23724.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "23725.md": {
+      "concrete": [
+        "8.6.0"
+      ],
+      "streams": []
+    },
+    "23729.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "23730.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "23732.md": {
+      "concrete": [
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "23811.md": {
+      "concrete": [
+        "8.4.27-dev",
+        "8.6.0-dev"
+      ],
+      "streams": []
+    },
+    "23923.md": {
+      "concrete": [
+        "7.0-dev",
+        "8.7.0-dev"
+      ],
+      "streams": []
+    },
+    "24050.md": {
+      "concrete": [
+        "8.2.34",
+        "8.3.35",
+        "8.4.26",
+        "8.5.11"
+      ],
+      "streams": []
+    },
+    "24373.md": {
+      "concrete": [
+        "8.4.26",
+        "8.5.11"
+      ],
+      "streams": [
+        "8.4.x",
+        "8.5.x"
+      ]
+    },
+    "24481.md": {
+      "concrete": [
+        "8.5.4"
+      ],
+      "streams": []
+    },
+    "24523.md": {
+      "concrete": [
+        "8.5.12"
+      ],
+      "streams": [
+        "5.12.x"
+      ]
+    },
+    "24530.md": {
+      "concrete": [
+        "8.5.12"
+      ],
+      "streams": [
+        "5.12.x"
+      ]
+    },
+    "24532.md": {
+      "concrete": [
+        "8.5.12"
+      ],
+      "streams": []
+    },
+    "24672.md": {
+      "concrete": [
+        "8.3.36",
+        "8.4.27"
+      ],
+      "streams": []
+    },
+    "24701.md": {
+      "concrete": [
+        "8.3.36",
+        "8.4.27",
+        "8.5.11",
+        "8.5.12",
+        "master"
+      ],
+      "streams": [
+        "5.12.x",
+        "8.3.x",
+        "8.4.x",
+        "8.5.x"
+      ]
+    },
+    "24728.md": {
+      "concrete": [
+        "7.0-dev",
+        "8.4.28-dev",
+        "8.7.0-dev"
+      ],
+      "streams": []
+    },
+    "24731.md": {
+      "concrete": [
+        "7.0-dev",
+        "8.4.28-dev",
+        "8.7.0-dev",
+        "master"
+      ],
+      "streams": []
+    },
+    "24763.md": {
+      "concrete": [
+        "8.5.12",
+        "8.7.0-dev",
+        "master"
+      ],
+      "streams": []
+    },
+    "24989.md": {
+      "concrete": [
+        "7.0-dev",
+        "8.7.0-dev"
+      ],
+      "streams": []
+    },
+    "25090.md": {
+      "concrete": [
+        "8.7.0-dev",
+        "master"
+      ],
+      "streams": []
+    },
+    "25091.md": {
+      "concrete": [
+        "8.7.0-dev",
+        "master"
+      ],
+      "streams": []
+    },
+    "25092.md": {
+      "concrete": [
+        "8.7.0-dev",
+        "master"
+      ],
+      "streams": []
+    },
+    "25172.md": {
+      "concrete": [
+        "8.7.0-dev",
+        "master"
+      ],
+      "streams": [
+        "8.6.x"
+      ]
+    },
+    "25466.md": {
+      "concrete": [
+        "8.5.12",
+        "master"
+      ],
+      "streams": []
+    },
+    "25528.md": {
+      "concrete": [
+        "8.7.0-dev",
+        "master"
+      ],
+      "streams": [
+        "8.4.x",
+        "8.5.x",
+        "8.6.x"
+      ]
+    },
+    "25722.md": {
+      "concrete": [
+        "8.7-dev"
+      ],
+      "streams": [
+        "8.3.x"
+      ]
+    },
+    "25723.md": {
+      "concrete": [
+        "8.5.12"
+      ],
+      "streams": []
+    },
+    "8739.md": {
+      "concrete": [
+        "8.1.6"
+      ],
+      "streams": []
+    },
+    "9396.md": {
+      "concrete": [
+        "8.0.22",
+        "8.0.23",
+        "8.1.11"
+      ],
+      "streams": [
+        "8.1.x"
+      ]
+    }
+  }
+}

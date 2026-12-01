@@ -1,0 +1,96 @@
+{
+  "cli_args": [],
+  "created": "2026-05-22T10:37:31Z",
+  "env_vars": {},
+  "id": "22122",
+  "php_version": "8.6.0-dev",
+  "reproduction": {
+    "asan": {
+      "cli_args": [],
+      "env": {
+        "USE_ZEND_ALLOC": "0"
+      },
+      "hits": 5,
+      "sanitizer_report": {
+        "access_size": 8,
+        "access_type": "READ",
+        "bug_class": "heap-use-after-free",
+        "offset_bytes": 16,
+        "region_bytes": 56,
+        "stacks": {
+          "allocated": [
+            "#0 0x7fae69a7c887 in __interceptor_malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:145",
+            "#1 0x55c449ee1d77 in __zend_malloc /work/builds/8.6/asan/src/Zend/zend_alloc.c:3543",
+            "#2 0x55c449ed931c in _emalloc /work/builds/8.6/asan/src/Zend/zend_alloc.c:2780",
+            "#3 0x55c44a77e0ff in zend_objects_new /work/builds/8.6/asan/src/Zend/zend_objects.c:191",
+            "#4 0x55c449f044ba in _object_and_properties_init /work/builds/8.6/asan/src/Zend/zend_API.c:1825",
+            "#5 0x55c449f047b0 in object_init_ex /work/builds/8.6/asan/src/Zend/zend_API.c:1848",
+            "#6 0x55c44a207f36 in ZEND_NEW_SPEC_CONST_UNUSED_HANDLER /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:11293",
+            "#7 0x55c44a49373d in execute_ex /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:117585",
+            "#8 0x55c44a4ac40b in zend_execute /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:121924",
+            "#9 0x55c44a851668 in zend_execute_script /work/builds/8.6/asan/src/Zend/zend.c:1975",
+            "#10 0x55c449b3eea6 in php_execute_script_ex /work/builds/8.6/asan/src/main/main.c:2640",
+            "#11 0x55c449b3f7cc in php_execute_script /work/builds/8.6/asan/src/main/main.c:2680",
+            "#12 0x55c44a85c2a6 in do_cli /work/builds/8.6/asan/src/sapi/cli/php_cli.c:951",
+            "#13 0x55c44a860b82 in main /work/builds/8.6/asan/src/sapi/cli/php_cli.c:1362",
+            "#14 0x7fae6817ad8f in __libc_start_call_main ../sysdeps/nptl/libc_start_call_main.h:58"
+          ],
+          "fault": [
+            "#0 0x55c44a36cce1 in ZEND_FETCH_OBJ_R_SPEC_UNUSED_CONST_INLINE_HANDLER /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:34638",
+            "#1 0x55c44a4a1344 in execute_ex /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:120048",
+            "#2 0x55c44a0eac6b in zend_call_function /work/builds/8.6/asan/src/Zend/zend_execute_API.c:1014",
+            "#3 0x55c44a0ecfeb in zend_call_known_function /work/builds/8.6/asan/src/Zend/zend_execute_API.c:1108",
+            "#4 0x55c44756e4a3 in zend_call_known_fcc /work/builds/8.6/asan/src/Zend/zend_API.h:854",
+            "#5 0x55c4475991c6 in php_sqlite3_authorizer /work/builds/8.6/asan/src/ext/sqlite3/sqlite3.c:2223",
+            "#6 0x7fae6907af92 in sqlite3AuthCheck (/lib/x86_64-linux-gnu/libsqlite3.so.0+0x1ff92)",
+            "#7 0x7fae69126c33 in sqlite3Select (/lib/x86_64-linux-gnu/libsqlite3.so.0+0xcbc33)",
+            "#8 0x7fae691017bd in sqlite3Parser (/lib/x86_64-linux-gnu/libsqlite3.so.0+0xa67bd)",
+            "#9 0x7fae6912b99b in sqlite3RunParser (/lib/x86_64-linux-gnu/libsqlite3.so.0+0xd099b)",
+            "#10 0x7fae69104e0b  (/lib/x86_64-linux-gnu/libsqlite3.so.0+0xa9e0b)",
+            "#11 0x7fae691051a8  (/lib/x86_64-linux-gnu/libsqlite3.so.0+0xaa1a8)",
+            "#12 0x7fae69105289 in sqlite3_prepare_v2 (/lib/x86_64-linux-gnu/libsqlite3.so.0+0xaa289)",
+            "#13 0x7fae690f259c in sqlite3_exec (/lib/x86_64-linux-gnu/libsqlite3.so.0+0x9759c)",
+            "#14 0x55c4475762ab in zim_SQLite3_exec /work/builds/8.6/asan/src/ext/sqlite3/sqlite3.c:229",
+            "#15 0x55c44a16ff29 in ZEND_DO_FCALL_SPEC_RETVAL_UNUSED_HANDLER /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:2022",
+            "#16 0x55c44a48c35c in execute_ex /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:116481",
+            "#17 0x55c44a4ac40b in zend_execute /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:121924",
+            "#18 0x55c44a851668 in zend_execute_script /work/builds/8.6/asan/src/Zend/zend.c:1975",
+            "#19 0x55c449b3eea6 in php_execute_script_ex /work/builds/8.6/asan/src/main/main.c:2640",
+            "#20 0x55c449b3f7cc in php_execute_script /work/builds/8.6/asan/src/main/main.c:2680",
+            "#21 0x55c44a85c2a6 in do_cli /work/builds/8.6/asan/src/sapi/cli/php_cli.c:951",
+            "#22 0x55c44a860b82 in main /work/builds/8.6/asan/src/sapi/cli/php_cli.c:1362",
+            "#23 0x7fae6817ad8f in __libc_start_call_main ../sysdeps/nptl/libc_start_call_main.h:58",
+            "#24 0x7fae6817ae3f in __libc_start_main_impl ../csu/libc-start.c:392",
+            "#25 0x55c44700f454 in _start (/work/builds/8.6/asan/src/sapi/cli/php+0x520f454)"
+          ],
+          "freed": [
+            "#0 0x7fae69a7c537 in __interceptor_free ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:127",
+            "#1 0x55c449ee1eda in __zend_free /work/builds/8.6/asan/src/Zend/zend_alloc.c:3571",
+            "#2 0x55c449ed9615 in _efree /work/builds/8.6/asan/src/Zend/zend_alloc.c:2790",
+            "#3 0x55c44a777f0f in zend_objects_store_del /work/builds/8.6/asan/src/Zend/zend_objects_API.c:200",
+            "#4 0x55c44756d150 in zend_object_release /work/builds/8.6/asan/src/Zend/zend_objects_API.h:77",
+            "#5 0x55c44756dd3f in zend_fcc_dtor /work/builds/8.6/asan/src/Zend/zend_API.h:798",
+            "#6 0x55c4475889ac in zim_SQLite3_setAuthorizer /work/builds/8.6/asan/src/ext/sqlite3/sqlite3.c:1322",
+            "#7 0x55c44a16ff29 in ZEND_DO_FCALL_SPEC_RETVAL_UNUSED_HANDLER /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:2022",
+            "#8 0x55c44a48c35c in execute_ex /work/builds/8.6/asan/src/Zend/zend_vm_execute.h:116481",
+            "#9 0x55c44a0eac6b in zend_call_function /work/builds/8.6/asan/src/Zend/zend_execute_API.c:1014",
+            "#10 0x55c44a0ecfeb in zend_call_known_function /work/builds/8.6/asan/src/Zend/zend_execute_API.c:1108",
+            "#11 0x55c44756e4a3 in zend_call_known_fcc /work/builds/8.6/asan/src/Zend/zend_API.h:854",
+            "#12 0x55c4475991c6 in php_sqlite3_authorizer /work/builds/8.6/asan/src/ext/sqlite3/sqlite3.c:2223",
+            "#13 0x7fae6907af92 in sqlite3AuthCheck (/lib/x86_64-linux-gnu/libsqlite3.so.0+0x1ff92)"
+          ]
+        }
+      },
+      "trigger_rate": 1.0
+    },
+    "n_runs": 5,
+    "release": {
+      "cli_args": [],
+      "crash_rate": 0.8,
+      "crashed": true,
+      "crashes": 4,
+      "env": {}
+    }
+  },
+  "testcase_path": "records/testcases/22122.php"
+}

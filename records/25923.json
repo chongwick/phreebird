@@ -1,0 +1,13 @@
+{
+  "cli_args": [
+    "-n"
+  ],
+  "created": "2026-11-30T02:49:13Z",
+  "env_vars": {
+    "ASAN_OPTIONS": "detect_leaks=0",
+    "USE_ZEND_ALLOC": "0"
+  },
+  "id": "25923",
+  "php_version": "8.6.0",
+  "testcase_path": "records/testcases/25923.php"
+}
