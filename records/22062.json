@@ -1,24 +1,43 @@
 {
+  "arbitrary_read": {
+    "clean_runs": 1,
+    "oracle": "gdb_secret_read",
+    "phases": {
+      "clean_run": {
+        "detail": "clean run 1/1 failed (rc=0, crashed=False, leaked=False)\nREAD_TARGET_ADDR='0x100166c8b7f0'\ntarget_int=17598205442032 hex=100166c8b7f0\nSplFileObject opened OK\nfseek done, ftell=17598205442032\nfread got 0 bytes\n",
+        "pass": false
+      },
+      "gdb_read": {
+        "detail": "1/1 runs leaked fresh 16B SECRET at distinct addresses",
+        "pass": true
+      }
+    },
+    "proven": false,
+    "runs": 1,
+    "secret_size": 16,
+    "target_env": "READ_TARGET_ADDR",
+    "uaf_pinned": true
+  },
   "cli_args": [],
   "created": "2026-05-16T17:13:57Z",
   "env_vars": {},
   "id": "22062",
   "php_version": "8.6.0-dev",
   "reclamation": {
-    "clean_runs": 5,
+    "clean_runs": 1,
     "oracle": "gdb_canary",
     "phases": {
       "clean_run": {
-        "detail": "5/5 clean runs exited 0 without crash",
+        "detail": "1/1 clean runs exited 0 without crash",
         "pass": true
       },
       "gdb_canary": {
-        "detail": "5/5 runs matched fresh random CANARY at use_site (5 total hits)",
+        "detail": "1/1 runs matched fresh random CANARY at use_site (1 total hits)",
         "pass": true
       }
     },
     "proven": true,
-    "runs": 5
+    "runs": 1
   },
   "reproduction": {
     "asan": {

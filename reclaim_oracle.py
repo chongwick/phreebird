@@ -35,6 +35,7 @@ import argparse
 from dataclasses import dataclass
 import json
 import os
+import posixpath
 import re
 import secrets
 import shlex
@@ -58,6 +59,10 @@ HEX_ADDR_RE = re.compile(r"^\*?0x[0-9a-fA-F]+$")
 CRASH_MARKERS = re.compile(
     r"Segmentation fault|Aborted|zend_mm_heap corrupted|zend_mm_panic|"
     r"double free|core dumped|SIGSEGV|SIGABRT|munmap_chunk",
+)
+DISABLED_FUNCTIONS = (
+    "fopen,file_get_contents,readfile,file,"
+    "exec,shell_exec,system,passthru,proc_open,popen,dl,pcntl_exec"
 )
 
 # Template for the GDB Python driver executed inside GDB via `gdb -x`.
@@ -416,6 +421,35 @@ def is_crash(rc: int, output: str) -> bool:
     return bool(CRASH_MARKERS.search(output))
 
 
+def php_lockdown_args(entry_target: str, *, container: str | None) -> list[str]:
+    """Return PHP INI flags restricting file, process, extension, and FFI access."""
+    entry_dir = (
+        posixpath.dirname(entry_target)
+        if container is not None
+        else str(Path(entry_target).resolve().parent)
+    )
+    return [
+        "-d", f"disable_functions={DISABLED_FUNCTIONS}",
+        "-d", f"open_basedir={entry_dir}",
+        "-d", "ffi.enable=false",
+    ]
+
+
+def build_php_args(
+    entry_target: str,
+    *,
+    memory_limit: str,
+    cli_args: list[str],
+    container: str | None,
+) -> list[str]:
+    return [
+        "-d", f"memory_limit={memory_limit}",
+        *cli_args,
+        *php_lockdown_args(entry_target, container=container),
+        entry_target,
+    ]
+
+
 def render_gdb_driver(
     spec: OracleSpec,
     canary: bytes,
@@ -609,7 +643,12 @@ def run_gdb_canary_once(
     env[spec.canary_env] = canary_env_val
 
     token = secrets.token_hex(8)
-    php_args = ["-d", f"memory_limit={memory_limit}", *cli_args, entry_target]
+    php_args = build_php_args(
+        entry_target,
+        memory_limit=memory_limit,
+        cli_args=cli_args,
+        container=container,
+    )
 
     if container is not None:
         script_path = f"/tmp/reclaim_oracle_gdb_{token}.py"
@@ -734,10 +773,12 @@ def phase_clean_run(
         env[spec.canary_env] = canary_env_val
         cmd = [
             binary_target,
-            "-d",
-            f"memory_limit={memory_limit}",
-            *cli_args,
-            entry_target,
+            *build_php_args(
+                entry_target,
+                memory_limit=memory_limit,
+                cli_args=cli_args,
+                container=container,
+            ),
         ]
         rc, output = _exec_cmd(
             cmd,
