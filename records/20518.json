@@ -4,6 +4,22 @@
   "env_vars": {},
   "id": "20518",
   "php_version": "8.6.0-dev",
+  "reclamation": {
+    "clean_runs": 5,
+    "oracle": "gdb_canary",
+    "phases": {
+      "clean_run": {
+        "detail": "5/5 clean runs exited 0 without crash",
+        "pass": true
+      },
+      "gdb_canary": {
+        "detail": "5/5 runs matched fresh random CANARY at use_site (20 total hits)",
+        "pass": true
+      }
+    },
+    "proven": true,
+    "runs": 5
+  },
   "reproduction": {
     "asan": {
       "cli_args": [],
@@ -131,5 +147,14 @@
       "env": {}
     }
   },
-  "testcase_path": "records/testcases/20518.php"
+  "testcase_path": "records/testcases/20518.php",
+  "uaf_spec": {
+    "access_offset": 64,
+    "access_size": 1,
+    "free_ptr": "(char*)ht->arData - (unsigned int)(-(unsigned int)ht->nTableMask) * 4",
+    "free_site": "Zend/zend_hash.c:1869",
+    "use_ptr": "rval_ref",
+    "use_ptr_offset": 64,
+    "use_site": "ext/standard/var_unserializer.re:910"
+  }
 }
