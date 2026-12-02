@@ -4,6 +4,22 @@
   "env_vars": {},
   "id": "22062",
   "php_version": "8.6.0-dev",
+  "reclamation": {
+    "clean_runs": 5,
+    "oracle": "gdb_canary",
+    "phases": {
+      "clean_run": {
+        "detail": "5/5 clean runs exited 0 without crash",
+        "pass": true
+      },
+      "gdb_canary": {
+        "detail": "5/5 runs matched fresh random CANARY at use_site (5 total hits)",
+        "pass": true
+      }
+    },
+    "proven": true,
+    "runs": 5
+  },
   "reproduction": {
     "asan": {
       "cli_args": [],

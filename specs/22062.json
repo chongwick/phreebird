@@ -1,0 +1,9 @@
+{
+    "free_site": "spl_dllist.c:796",
+    "use_site": "spl_dllist.c:858",
+    "access_offset": 28,
+    "access_size": 3,
+    "free_ptr": "(void *)element",
+    "use_ptr": "(void *)*traverse_pointer_ptr",
+    "canary_encoding": "hex"
+}
