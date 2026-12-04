@@ -231,9 +231,12 @@ class VerificationLoopTests(unittest.TestCase):
                 }), encoding="utf-8")
                 return 0, "", ""
 
-            # Clean-run via LD_PRELOAD: read ORACLE_WRITE_CFG and write authenticated fd3 verdict.
+            # Clean-run via LD_PRELOAD: verify LD_PRELOAD/ORACLE_WRITE_CFG are not in outer env_vars.
+            assert "LD_PRELOAD" not in env_vars
+            assert "ORACLE_WRITE_CFG" not in env_vars
             verdict_path = Path(cmd[4])
-            cfg_lines = Path(env_vars["ORACLE_WRITE_CFG"]).read_text(encoding="utf-8").splitlines()
+            assert cmd[5] == "/tmp/fake_write_preload.so"
+            cfg_lines = Path(cmd[6]).read_text(encoding="utf-8").splitlines()
             canary_hex = cfg_lines[1]
             auth_token = cfg_lines[3]
             assert env_vars["WRITE_CANARY"] == canary_hex

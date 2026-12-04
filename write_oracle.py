@@ -1113,8 +1113,10 @@ def phase_clean_write(
         cfg_content = f"{addr_env}\n{canary.hex()}\n{verdict_fd}\n{auth_token}\n"
 
         env = dict(base_env)
+        existing_preload = env.pop("LD_PRELOAD", None)
+        env.pop("ORACLE_WRITE_CFG", None)
+        preload_val = f"{preload_so}:{existing_preload}" if existing_preload else preload_so
         env[canary_env] = canary.hex()
-        env["LD_PRELOAD"] = f"{preload_so}:{env['LD_PRELOAD']}" if env.get("LD_PRELOAD") else preload_so
 
         php_args = build_php_args(
             entry_target,
@@ -1127,14 +1129,15 @@ def phase_clean_write(
             cfg_path = f"/tmp/write_oracle_cfg_{token}.txt"
             verdict_path = f"/tmp/write_oracle_fd3_{token}.txt"
             _container_write_file(container, cfg_path, cfg_content, mode="600")
-            env["ORACLE_WRITE_CFG"] = cfg_path
             try:
                 rc, stdout, stderr = _exec_cmd(
                     [
                         "sh", "-c",
-                        'exec 3>"$1"; shift; exec "$@"',
+                        'exec 3>"$1"; export LD_PRELOAD="$2" ORACLE_WRITE_CFG="$3"; shift 3; exec "$@"',
                         "_",
                         verdict_path,
+                        preload_val,
+                        cfg_path,
                         binary_target,
                         *php_args,
                     ],
@@ -1152,13 +1155,14 @@ def phase_clean_write(
                 verdict_local = tmp / f"fd3_{token}.txt"
                 cfg_local.write_text(cfg_content, encoding="utf-8")
                 cfg_local.chmod(0o600)
-                env["ORACLE_WRITE_CFG"] = str(cfg_local)
                 rc, stdout, stderr = _exec_cmd(
                     [
                         "sh", "-c",
-                        'exec 3>"$1"; shift; exec "$@"',
+                        'exec 3>"$1"; export LD_PRELOAD="$2" ORACLE_WRITE_CFG="$3"; shift 3; exec "$@"',
                         "_",
                         str(verdict_local),
+                        preload_val,
+                        str(cfg_local),
                         binary_target,
                         *php_args,
                     ],

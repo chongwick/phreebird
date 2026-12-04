@@ -203,8 +203,11 @@ class VerificationLoopTests(unittest.TestCase):
                 }), encoding="utf-8")
                 return 0, "", ""
 
-            # Clean-run via LD_PRELOAD: read secret from ORACLE_READ_CFG just like preload .so.
-            cfg_lines = Path(env_vars["ORACLE_READ_CFG"]).read_text(encoding="utf-8").splitlines()
+            # Clean-run via LD_PRELOAD: verify LD_PRELOAD/ORACLE_READ_CFG are not in outer env_vars.
+            assert "LD_PRELOAD" not in env_vars
+            assert "ORACLE_READ_CFG" not in env_vars
+            assert cmd[4] == "/tmp/fake_preload.so"
+            cfg_lines = Path(cmd[5]).read_text(encoding="utf-8").splitlines()
             secret_hex = cfg_lines[1]
             observed_secrets.append(secret_hex)
             return 0, f"clean={secret_hex}\n", ""

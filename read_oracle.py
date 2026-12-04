@@ -978,7 +978,9 @@ def phase_clean_read(
         token = secrets.token_hex(8)
         cfg_content = f"{target_env}\n{secret.hex()}\n"
         env = dict(base_env)
-        env["LD_PRELOAD"] = f"{preload_so}:{env['LD_PRELOAD']}" if env.get("LD_PRELOAD") else preload_so
+        existing_preload = env.pop("LD_PRELOAD", None)
+        env.pop("ORACLE_READ_CFG", None)
+        preload_val = f"{preload_so}:{existing_preload}" if existing_preload else preload_so
 
         php_args = build_php_args(
             entry_target,
@@ -989,10 +991,17 @@ def phase_clean_read(
         if container is not None:
             cfg_path = f"/tmp/read_oracle_cfg_{token}.txt"
             _container_write_file(container, cfg_path, cfg_content, mode="600")
-            env["ORACLE_READ_CFG"] = cfg_path
             try:
                 rc, stdout, stderr = _exec_cmd(
-                    [binary_target, *php_args],
+                    [
+                        "sh", "-c",
+                        'export LD_PRELOAD="$1" ORACLE_READ_CFG="$2"; shift 2; exec "$@"',
+                        "_",
+                        preload_val,
+                        cfg_path,
+                        binary_target,
+                        *php_args,
+                    ],
                     container=container,
                     env_vars=env,
                     timeout=timeout,
@@ -1004,9 +1013,16 @@ def phase_clean_read(
                 cfg_local = Path(tmpdir) / f"cfg_{token}.txt"
                 cfg_local.write_text(cfg_content, encoding="utf-8")
                 cfg_local.chmod(0o600)
-                env["ORACLE_READ_CFG"] = str(cfg_local)
                 rc, stdout, stderr = _exec_cmd(
-                    [binary_target, *php_args],
+                    [
+                        "sh", "-c",
+                        'export LD_PRELOAD="$1" ORACLE_READ_CFG="$2"; shift 2; exec "$@"',
+                        "_",
+                        preload_val,
+                        str(cfg_local),
+                        binary_target,
+                        *php_args,
+                    ],
                     container=None,
                     env_vars=env,
                     timeout=timeout,
