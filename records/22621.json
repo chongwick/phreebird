@@ -1,8 +1,110 @@
 {
+  "aux_files": [
+    "records/testcases/22621/external.xml"
+  ],
   "cli_args": [],
   "created": "2026-07-06T19:52:02Z",
   "env_vars": {},
   "id": "22621",
   "php_version": null,
-  "testcase_path": "records/testcases/22621.php"
+  "reproduction": {
+    "asan": {
+      "cli_args": [],
+      "env": {
+        "ASAN_OPTIONS": "detect_leaks=0",
+        "USE_ZEND_ALLOC": "0"
+      },
+      "hits": 5,
+      "sanitizer_report": {
+        "access_size": 8,
+        "access_type": "READ",
+        "bug_class": "heap-use-after-free",
+        "offset_bytes": 0,
+        "region_bytes": 120,
+        "stacks": {
+          "allocated": [
+            "#0 0xffffad38f418 in __interceptor_malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:145",
+            "#1 0xffffacff58ec in xmlNewDocNodeEatName (/lib/aarch64-linux-gnu/libxml2.so.2+0x658ec)",
+            "#2 0xffffad0d1354 in xmlSAX2StartElementNs (/lib/aarch64-linux-gnu/libxml2.so.2+0x141354)",
+            "#3 0xffffacfe47b4  (/lib/aarch64-linux-gnu/libxml2.so.2+0x547b4)",
+            "#4 0xffffacfe8654  (/lib/aarch64-linux-gnu/libxml2.so.2+0x58654)",
+            "#5 0xffffacfe97d4 in xmlParseElement (/lib/aarch64-linux-gnu/libxml2.so.2+0x597d4)",
+            "#6 0xffffacfe9c30 in xmlParseDocument (/lib/aarch64-linux-gnu/libxml2.so.2+0x59c30)",
+            "#7 0xffffac290eb4  (/lib/aarch64-linux-gnu/libxslt.so.1+0x20eb4)",
+            "#8 0xffffac29780c in xsltLoadDocument (/lib/aarch64-linux-gnu/libxslt.so.1+0x2780c)",
+            "#9 0xffffac29018c in xsltDocumentFunction (/lib/aarch64-linux-gnu/libxslt.so.1+0x2018c)",
+            "#10 0xffffad04bcd0  (/lib/aarch64-linux-gnu/libxml2.so.2+0xbbcd0)",
+            "#11 0xffffad04be10  (/lib/aarch64-linux-gnu/libxml2.so.2+0xbbe10)",
+            "#12 0xffffad04be10  (/lib/aarch64-linux-gnu/libxml2.so.2+0xbbe10)",
+            "#13 0xffffad04bb98  (/lib/aarch64-linux-gnu/libxml2.so.2+0xbbb98)",
+            "#14 0xffffad04bd68  (/lib/aarch64-linux-gnu/libxml2.so.2+0xbbd68)",
+            "#15 0xffffad04bc00  (/lib/aarch64-linux-gnu/libxml2.so.2+0xbbc00)",
+            "#16 0xffffad04bb98  (/lib/aarch64-linux-gnu/libxml2.so.2+0xbbb98)",
+            "#17 0xffffad04f2b8  (/lib/aarch64-linux-gnu/libxml2.so.2+0xbf2b8)",
+            "#18 0xffffad04f7a0 in xmlXPathCompiledEval (/lib/aarch64-linux-gnu/libxml2.so.2+0xbf7a0)",
+            "#19 0xffffac293b48 in xsltValueOf (/lib/aarch64-linux-gnu/libxslt.so.1+0x23b48)",
+            "#20 0xffffac298490  (/lib/aarch64-linux-gnu/libxslt.so.1+0x28490)",
+            "#21 0xffffac29a810  (/lib/aarch64-linux-gnu/libxslt.so.1+0x2a810)",
+            "#22 0xffffac29b050 in xsltProcessOneNode (/lib/aarch64-linux-gnu/libxslt.so.1+0x2b050)",
+            "#23 0xffffac29c708  (/lib/aarch64-linux-gnu/libxslt.so.1+0x2c708)",
+            "#24 0xaaaaee1d7c94 in php_xsl_apply_stylesheet ext/xsl/xsltprocessor.c:405",
+            "#25 0xaaaaee1d9498 in zim_XSLTProcessor_transformToXml ext/xsl/xsltprocessor.c:534",
+            "#26 0xaaaaeed4c4e8 in ZEND_DO_FCALL_SPEC_RETVAL_USED_HANDLER Zend/zend_vm_execute.h:2152",
+            "#27 0xaaaaef0afc28 in execute_ex Zend/zend_vm_execute.h:116486",
+            "#28 0xaaaaef0cf214 in zend_execute Zend/zend_vm_execute.h:121924",
+            "#29 0xaaaaef4c993c in zend_execute_script Zend/zend.c:1975"
+          ],
+          "fault": [
+            "#0 0xaaaaec20d970 in php_dom_object_get_data ext/dom/php_dom.c:324",
+            "#1 0xaaaaec21b5b8 in php_dom_create_object ext/dom/php_dom.c:1637",
+            "#2 0xaaaaec1bb5bc in dom_node_parent_get ext/dom/node.c:260",
+            "#3 0xaaaaec1bb5e8 in dom_node_parent_node_read ext/dom/node.c:271",
+            "#4 0xaaaaec20e2c0 in dom_read_property ext/dom/php_dom.c:397",
+            "#5 0xaaaaeeffd8f4 in ZEND_FETCH_OBJ_R_SPEC_CV_CONST_INLINE_HANDLER Zend/zend_vm_execute.h:44194",
+            "#6 0xaaaaef0c96d4 in execute_ex Zend/zend_vm_execute.h:120927",
+            "#7 0xaaaaef0cf214 in zend_execute Zend/zend_vm_execute.h:121924",
+            "#8 0xaaaaef4c993c in zend_execute_script Zend/zend.c:1975",
+            "#9 0xaaaaee6ad2f0 in php_execute_script_ex main/main.c:2640",
+            "#10 0xaaaaee6adbcc in php_execute_script main/main.c:2680",
+            "#11 0xaaaaef4d5330 in do_cli sapi/cli/php_cli.c:951",
+            "#12 0xaaaaef4d9ce0 in main sapi/cli/php_cli.c:1362",
+            "#13 0xffffab9f73fc in __libc_start_call_main ../sysdeps/nptl/libc_start_call_main.h:58",
+            "#14 0xffffab9f74d4 in __libc_start_main_impl ../csu/libc-start.c:392",
+            "#15 0xaaaaeba5cdac in _start (/work/builds/8.6/asan/src/sapi/cli/php+0x505cdac)"
+          ],
+          "freed": [
+            "#0 0xffffad38f0d8 in __interceptor_free ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:127",
+            "#1 0xffffacff2168 in xmlFreeNodeList (/lib/aarch64-linux-gnu/libxml2.so.2+0x62168)",
+            "#2 0xffffacff25d0 in xmlFreeDoc (/lib/aarch64-linux-gnu/libxml2.so.2+0x625d0)",
+            "#3 0xffffac294e54 in xsltFreeDocuments (/lib/aarch64-linux-gnu/libxslt.so.1+0x24e54)",
+            "#4 0xffffac2979dc in xsltFreeTransformContext (/lib/aarch64-linux-gnu/libxslt.so.1+0x279dc)",
+            "#5 0xaaaaee1d7cbc in php_xsl_apply_stylesheet ext/xsl/xsltprocessor.c:413",
+            "#6 0xaaaaee1d9498 in zim_XSLTProcessor_transformToXml ext/xsl/xsltprocessor.c:534",
+            "#7 0xaaaaeed4c4e8 in ZEND_DO_FCALL_SPEC_RETVAL_USED_HANDLER Zend/zend_vm_execute.h:2152",
+            "#8 0xaaaaef0afc28 in execute_ex Zend/zend_vm_execute.h:116486",
+            "#9 0xaaaaef0cf214 in zend_execute Zend/zend_vm_execute.h:121924",
+            "#10 0xaaaaef4c993c in zend_execute_script Zend/zend.c:1975",
+            "#11 0xaaaaee6ad2f0 in php_execute_script_ex main/main.c:2640",
+            "#12 0xaaaaee6adbcc in php_execute_script main/main.c:2680",
+            "#13 0xaaaaef4d5330 in do_cli sapi/cli/php_cli.c:951",
+            "#14 0xaaaaef4d9ce0 in main sapi/cli/php_cli.c:1362",
+            "#15 0xffffab9f73fc in __libc_start_call_main ../sysdeps/nptl/libc_start_call_main.h:58",
+            "#16 0xffffab9f74d4 in __libc_start_main_impl ../csu/libc-start.c:392",
+            "#17 0xaaaaeba5cdac in _start (/work/builds/8.6/asan/src/sapi/cli/php+0x505cdac)"
+          ]
+        }
+      },
+      "timeouts": 0,
+      "trigger_rate": 1.0
+    },
+    "n_runs": 5,
+    "release": {
+      "cli_args": [],
+      "crashed": true,
+      "env": {},
+      "rc": 139,
+      "timed_out": false
+    }
+  },
+  "testcase_path": "records/testcases/22621/22621.php"
 }

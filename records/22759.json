@@ -4,5 +4,26 @@
   "env_vars": {},
   "id": "22759",
   "php_version": null,
+  "reproduction": {
+    "asan": {
+      "cli_args": [],
+      "env": {
+        "ASAN_OPTIONS": "detect_leaks=0",
+        "USE_ZEND_ALLOC": "0"
+      },
+      "hits": 0,
+      "sanitizer_report": null,
+      "timeouts": 0,
+      "trigger_rate": 0.0
+    },
+    "n_runs": 5,
+    "release": {
+      "cli_args": [],
+      "crashed": false,
+      "env": {},
+      "rc": 255,
+      "timed_out": false
+    }
+  },
   "testcase_path": "records/testcases/22759.php"
 }

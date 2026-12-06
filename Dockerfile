@@ -11,7 +11,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get upgrade -y && \
     apt-get install -y --no-install-recommends \
       build-essential make g++ bison flex clang clang-format autoconf re2c \
-      pkg-config git curl wget vim tmux zip sudo python3 \
+      pkg-config git curl wget vim tmux zip sudo python3 ca-certificates \
       libxml2-dev libsqlite3-dev libpng-dev libonig-dev libssl-dev \
       libbz2-dev libcurl4-openssl-dev libenchant-2-dev libgmp-dev libldap-dev \
       libedit-dev libmm-dev libsnmp-dev libsodium-dev libzip-dev libxslt-dev \

@@ -6,22 +6,29 @@
   "php_version": "8.6.0-dev",
   "reproduction": {
     "asan": {
+      "candidate": "records/testcases/23418/23418.php",
       "cli_args": [],
       "env": {
+        "ASAN_OPTIONS": "detect_leaks=0",
         "USE_ZEND_ALLOC": "0"
       },
       "hits": 0,
       "sanitizer_report": null,
+      "timeouts": 0,
       "trigger_rate": 0.0
     },
     "n_runs": 5,
     "release": {
       "cli_args": [],
-      "crash_rate": 0.0,
       "crashed": false,
-      "crashes": 0,
-      "env": {}
+      "env": {},
+      "rc": 255,
+      "timed_out": false
     }
   },
-  "testcase_path": "records/testcases/23418.php"
+  "testcase_candidates": [
+    "records/testcases/23418/23418.php",
+    "records/testcases/23418/23418.alt1.php"
+  ],
+  "testcase_path": "records/testcases/23418/23418.php"
 }

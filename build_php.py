@@ -450,6 +450,17 @@ def parse_args():
     p.add_argument("--repo", type=Path, default=DEFAULT_REPO)
     p.add_argument("--builds-root", type=Path, default=DEFAULT_BUILDS_ROOT)
     p.add_argument("--records-dir", type=Path, default=DEFAULT_RECORDS_DIR)
+    p.add_argument(
+        "--ref",
+        help="build this exact git commit/ref instead of auto-selecting one per "
+        "group from record dates. Use --out to name the destination.",
+    )
+    p.add_argument(
+        "--out",
+        help="builds/ subdirectory to write to (default: the X.Y group, or "
+        "'ref-<sha>' with --ref). Lets a one-off --ref build live beside the "
+        "group's own build instead of overwriting it.",
+    )
     p.add_argument("--clean", action="store_true", help="wipe variant worktree before building")
     p.add_argument("--force", action="store_true", help="rebuild even if state.json says up-to-date")
     p.add_argument("--no-ccache", action="store_true", help="disable ccache even if installed")
@@ -470,7 +481,12 @@ def main():
         sys.exit(2)
 
     records_dir = args.records_dir.resolve()
-    if args.all:
+    if args.ref:
+        if args.all:
+            print("error: --ref builds one commit; don't combine it with --all", file=sys.stderr)
+            sys.exit(2)
+        groups = []  # --ref drives the plan directly, below.
+    elif args.all:
         groups = all_groups(records_dir)
         if not groups:
             print(f"error: no records with php_version under {records_dir}", file=sys.stderr)
@@ -502,13 +518,6 @@ def main():
         why = "disabled by --no-ccache" if args.no_ccache else "ccache not found on PATH"
         print(f"[ccache] {why}; builds will be uncached")
 
-    if args.clean:
-        for group in groups:
-            for v in variants:
-                d = builds_root / group / v
-                if d.exists():
-                    shutil.rmtree(d)
-
     fetch_log = builds_root / "fetch.log"
     if not args.skip_fetch:
         with open(fetch_log, "a", encoding="utf-8") as fh:
@@ -516,24 +525,42 @@ def main():
 
     # Resolve all refs up front so we fail fast on bad data and so the
     # summary at the top shows exactly what we're going to do.
-    plan: list[tuple[str, str, str, str]] = []  # (group, target_sha, branch, earliest_id)
-    for group in groups:
+    # Plan rows are (label, target_sha, branch, earliest_id); `label` is the
+    # builds/ subdirectory to write to.
+    plan: list[tuple[str, str, str, str]] = []
+    if args.ref:
         try:
-            commit, branch, earliest_id = resolve_ref_for_group(repo, group, records_dir)
-            target_sha = git_capture(["rev-parse", f"{commit}^{{commit}}"], cwd=repo)
+            target_sha = git_capture(["rev-parse", f"{args.ref}^{{commit}}"], cwd=repo)
         except Exception as e:
-            print(f"[skip] group {group}: {e}", file=sys.stderr)
-            continue
-        plan.append((group, target_sha, branch, earliest_id))
+            print(f"error: cannot resolve --ref {args.ref!r}: {e}", file=sys.stderr)
+            sys.exit(1)
+        label = args.out or f"ref-{target_sha[:12]}"
+        plan.append((label, target_sha, f"explicit --ref {args.ref}", "-"))
+    else:
+        for group in groups:
+            label = args.out or group
+            try:
+                commit, branch, earliest_id = resolve_ref_for_group(repo, group, records_dir)
+                target_sha = git_capture(["rev-parse", f"{commit}^{{commit}}"], cwd=repo)
+            except Exception as e:
+                print(f"[skip] group {group}: {e}", file=sys.stderr)
+                continue
+            plan.append((label, target_sha, branch, earliest_id))
 
     if not plan:
         print("error: nothing to build", file=sys.stderr)
         sys.exit(1)
 
+    if args.clean:
+        for label, _sha, _branch, _eid in plan:
+            for v in variants:
+                d = builds_root / label / v
+                if d.exists():
+                    shutil.rmtree(d)
+
     print("\nbuild plan:")
-    for group, sha, branch, eid in plan:
-        n = len(group_members(records_dir, group))
-        print(f"  {group:5s}  {sha[:12]}  on {branch}  (earliest entry {eid}, {n} records)")
+    for label, sha, branch, eid in plan:
+        print(f"  {label:14s}  {sha[:12]}  on {branch}  (earliest entry {eid})")
 
     results: list[tuple[str, str, bool, float]] = []
     for group, target_sha, _branch, _eid in plan:

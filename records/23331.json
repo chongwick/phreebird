@@ -4,5 +4,91 @@
   "env_vars": {},
   "id": "23331",
   "php_version": null,
+  "reproduction": {
+    "asan": {
+      "cli_args": [],
+      "env": {
+        "USE_ZEND_ALLOC": "0"
+      },
+      "hits": 5,
+      "sanitizer_report": {
+        "access_size": 4,
+        "access_type": "READ",
+        "bug_class": "heap-use-after-free",
+        "offset_bytes": 8,
+        "region_bytes": 120,
+        "stacks": {
+          "allocated": [
+            "#0 0xffff8d77f418 in __interceptor_malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:145",
+            "#1 0xffff8d3e0424 in xmlNewText (/lib/aarch64-linux-gnu/libxml2.so.2+0x60424)",
+            "#2 0xffff8d3e5614 in xmlStringLenGetNodeList (/lib/aarch64-linux-gnu/libxml2.so.2+0x65614)",
+            "#3 0xffff8d4c0c70  (/lib/aarch64-linux-gnu/libxml2.so.2+0x140c70)",
+            "#4 0xffff8d4c119c in xmlSAX2StartElementNs (/lib/aarch64-linux-gnu/libxml2.so.2+0x14119c)",
+            "#5 0xffff8d3d5508  (/lib/aarch64-linux-gnu/libxml2.so.2+0x55508)",
+            "#6 0xffff8d3d8654  (/lib/aarch64-linux-gnu/libxml2.so.2+0x58654)",
+            "#7 0xffff8d3d97d4 in xmlParseElement (/lib/aarch64-linux-gnu/libxml2.so.2+0x597d4)",
+            "#8 0xffff8d3d9c30 in xmlParseDocument (/lib/aarch64-linux-gnu/libxml2.so.2+0x59c30)",
+            "#9 0xaaaae093a97c in dom_document_parser ext/dom/document.c:1461",
+            "#10 0xaaaae093c07c in dom_parse_document ext/dom/document.c:1547",
+            "#11 0xaaaae093c1a8 in zim_DOMDocument_loadXML ext/dom/document.c:1568",
+            "#12 0xaaaae354a190 in ZEND_DO_FCALL_SPEC_RETVAL_UNUSED_HANDLER Zend/zend_vm_execute.h:2022",
+            "#13 0xaaaae38afbb8 in execute_ex Zend/zend_vm_execute.h:116481",
+            "#14 0xaaaae38cf214 in zend_execute Zend/zend_vm_execute.h:121924",
+            "#15 0xaaaae3cc993c in zend_execute_script Zend/zend.c:1975",
+            "#16 0xaaaae2ead2f0 in php_execute_script_ex main/main.c:2640",
+            "#17 0xaaaae2eadbcc in php_execute_script main/main.c:2680",
+            "#18 0xaaaae3cd5330 in do_cli sapi/cli/php_cli.c:951",
+            "#19 0xaaaae3cd9ce0 in main sapi/cli/php_cli.c:1362",
+            "#20 0xffff8bde73fc in __libc_start_call_main ../sysdeps/nptl/libc_start_call_main.h:58",
+            "#21 0xffff8bde74d4 in __libc_start_main_impl ../csu/libc-start.c:392",
+            "#22 0xaaaae025cdac in _start (/work/builds/8.6/asan/src/sapi/cli/php+0x505cdac)"
+          ],
+          "fault": [
+            "#0 0xaaaae09bb094 in dom_node_node_type_read ext/dom/node.c:239",
+            "#1 0xaaaae0a0e2c0 in dom_read_property ext/dom/php_dom.c:397",
+            "#2 0xaaaae37fd8f4 in ZEND_FETCH_OBJ_R_SPEC_CV_CONST_INLINE_HANDLER Zend/zend_vm_execute.h:44194",
+            "#3 0xaaaae38c96d4 in execute_ex Zend/zend_vm_execute.h:120927",
+            "#4 0xaaaae38cf214 in zend_execute Zend/zend_vm_execute.h:121924",
+            "#5 0xaaaae3cc993c in zend_execute_script Zend/zend.c:1975",
+            "#6 0xaaaae2ead2f0 in php_execute_script_ex main/main.c:2640",
+            "#7 0xaaaae2eadbcc in php_execute_script main/main.c:2680",
+            "#8 0xaaaae3cd5330 in do_cli sapi/cli/php_cli.c:951",
+            "#9 0xaaaae3cd9ce0 in main sapi/cli/php_cli.c:1362",
+            "#10 0xffff8bde73fc in __libc_start_call_main ../sysdeps/nptl/libc_start_call_main.h:58",
+            "#11 0xffff8bde74d4 in __libc_start_main_impl ../csu/libc-start.c:392",
+            "#12 0xaaaae025cdac in _start (/work/builds/8.6/asan/src/sapi/cli/php+0x505cdac)"
+          ],
+          "freed": [
+            "#0 0xffff8d77f0d8 in __interceptor_free ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:127",
+            "#1 0xffff8d3e2168 in xmlFreeNodeList (/lib/aarch64-linux-gnu/libxml2.so.2+0x62168)",
+            "#2 0xffff8d3edfe8 in xmlSetNsProp (/lib/aarch64-linux-gnu/libxml2.so.2+0x6dfe8)",
+            "#3 0xaaaae095bd6c in dom_create_attribute ext/dom/element.c:389",
+            "#4 0xaaaae095d314 in zim_DOMElement_setAttribute ext/dom/element.c:473",
+            "#5 0xaaaae354a190 in ZEND_DO_FCALL_SPEC_RETVAL_UNUSED_HANDLER Zend/zend_vm_execute.h:2022",
+            "#6 0xaaaae38afbb8 in execute_ex Zend/zend_vm_execute.h:116481",
+            "#7 0xaaaae38cf214 in zend_execute Zend/zend_vm_execute.h:121924",
+            "#8 0xaaaae3cc993c in zend_execute_script Zend/zend.c:1975",
+            "#9 0xaaaae2ead2f0 in php_execute_script_ex main/main.c:2640",
+            "#10 0xaaaae2eadbcc in php_execute_script main/main.c:2680",
+            "#11 0xaaaae3cd5330 in do_cli sapi/cli/php_cli.c:951",
+            "#12 0xaaaae3cd9ce0 in main sapi/cli/php_cli.c:1362",
+            "#13 0xffff8bde73fc in __libc_start_call_main ../sysdeps/nptl/libc_start_call_main.h:58",
+            "#14 0xffff8bde74d4 in __libc_start_main_impl ../csu/libc-start.c:392",
+            "#15 0xaaaae025cdac in _start (/work/builds/8.6/asan/src/sapi/cli/php+0x505cdac)"
+          ]
+        }
+      },
+      "timeouts": 0,
+      "trigger_rate": 1.0
+    },
+    "n_runs": 5,
+    "release": {
+      "cli_args": [],
+      "crashed": false,
+      "env": {},
+      "rc": 0,
+      "timed_out": false
+    }
+  },
   "testcase_path": "records/testcases/23331.php"
 }
