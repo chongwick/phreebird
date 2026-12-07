@@ -26,6 +26,11 @@
       "timed_out": false
     }
   },
+  "required_build": {
+    "build": "8.6-94e8c54",
+    "commit": "94e8c54ef27877ab58bece03b8b260a4f32a518f",
+    "note": "Report version '8.6.0-dev' (built Aug 11 2026); reproduces on the asan/release build at this commit."
+  },
   "testcase_candidates": [
     "records/testcases/23262/23262.php",
     "records/testcases/23262/23262.alt1.php"

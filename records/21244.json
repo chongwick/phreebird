@@ -25,5 +25,10 @@
       "timed_out": false
     }
   },
+  "required_build": {
+    "build": "8.6-94c8e01",
+    "commit": "94c8e01a06e026629a9f0c88b4fcf52fb3f909c0",
+    "note": "Report lists PHP version as 'nightly'; reproduces on the asan/release build at this commit (zend_test_class_free_obj heap-buffer-overflow)."
+  },
   "testcase_path": "records/testcases/21244.php"
 }

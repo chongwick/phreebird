@@ -25,5 +25,10 @@
       "timed_out": false
     }
   },
+  "required_build": {
+    "build": "8.6-94e8c54",
+    "commit": "94e8c54ef27877ab58bece03b8b260a4f32a518f",
+    "note": "Report lists PHP version as 'master'; needs the io_poll/StreamErrorMode changes present at this commit (php_poll_remove UAF)."
+  },
   "testcase_path": "records/testcases/22759.php"
 }

@@ -26,6 +26,11 @@
       "timed_out": false
     }
   },
+  "required_build": {
+    "build": "8.6-94e8c54",
+    "commit": "94e8c54ef27877ab58bece03b8b260a4f32a518f",
+    "note": "Report version '8.6.0-dev'; requires this commit and phar.readonly=0 (phar_get_entry_info_dir UAF)."
+  },
   "testcase_candidates": [
     "records/testcases/23418/23418.php",
     "records/testcases/23418/23418.alt1.php"

@@ -25,5 +25,10 @@
       "timed_out": false
     }
   },
+  "required_build": {
+    "build": "8.6-94e8c54",
+    "commit": "94e8c54ef27877ab58bece03b8b260a4f32a518f",
+    "note": "Report version '8.6.0-dev'; requires this commit and phar.readonly=0 (php_stream_error_operation_end_for_stream UAF)."
+  },
   "testcase_path": "records/testcases/23259.php"
 }
