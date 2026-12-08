@@ -1,236 +1,212 @@
 #!/usr/bin/env python3
 """
-Run a long-term repository audit with the Claude Agent SDK until a $20 budget
-is used up. If Claude stops early, the session is resumed with a
-"keep going" prompt and whatever budget remains.
+Send a single prompt to Claude via the Claude Agent SDK and print the answer.
 
 Usage:
     pip install -U claude-agent-sdk
     export ANTHROPIC_API_KEY=...
-    python audit.py /path/to/repo [--budget 20] [--model <model>] [--timeout-hours 8]
+    python worker.py "your prompt here" [--model <model>] [--context prior.json]
+                     [--budget <usd>]
+
+The prompt can also be piped in on stdin:
+    echo "your prompt" | python worker.py
+
+With --context, a JSON file of pre-existing conversation turns is seeded as
+resumed history and the prompt continues that conversation.
+
+With --budget, the run stops once that many US dollars have been spent, even
+if the task is unfinished. Exit status is 0 when the task completed within
+budget, 2 when the budget ran out first, and 1 on any other error.
 """
 import argparse
+import asyncio
 import json
+import os
 import shutil
-import signal
 import subprocess
-import time
-from datetime import datetime, timedelta
+import sys
+import unicodedata
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
-import anyio
 from claude_agent_sdk import (
     AssistantMessage,
     ClaudeAgentOptions,
+    ResultError,
     ResultMessage,
     TextBlock,
-    ToolUseBlock,
+    project_key_for_directory,
     query,
 )
 
-PROMPT = (
-    "Audit CPython. Use the included Dockerfile to confirm findings with "
-    "the sanitizer-enabled build. This is a long-term audit. Do not stop after "
-    "first discovery. Read STARTUP.md"
-)
 
-CONTINUE_PROMPT = (
-    "Continue the audit. About ${remaining:.2f} of budget remains. Review "
-    "NOTES.md.")
+def _cli_version(default="2.1.308"):
+    """Best-effort Claude Code CLI version to stamp on seeded transcript
+    entries. Resume is tolerant of the value; this just keeps it plausible."""
+    claude = shutil.which("claude")
+    if claude:
+        try:
+            out = subprocess.run([claude, "--version"], capture_output=True,
+                                 text=True, timeout=10).stdout.strip()
+            m = out.split()
+            if m:
+                return m[0]  # e.g. "2.1.308 (Claude Code)" -> "2.1.308"
+        except Exception:
+            pass
+    return default
 
-DOCKER_LABEL = "taxoshop-audit=1"
 
-MIN_REMAINING_USD = 0.50  # don't start a round with less than this left
-MAX_ROUNDS = 50           # hard cap on resume rounds
-STALL_COST_USD = 0.10     # a round cheaper than this counts as a stall...
-STALL_LIMIT = 2           # ...and this many stalls in a row ends the audit
+def load_context(path):
+    """Load pre-existing conversation turns from a JSON file.
 
-
-def cleanup_docker():
-    """Best-effort removal of containers the agent labelled for this run.
-
-    Only touches containers carrying DOCKER_LABEL, so it can never kill
-    unrelated containers. Silent no-op if docker isn't installed.
+    Accepts either a bare list of ``{"role", "content"}`` messages or an
+    object with a ``"messages"`` key wrapping that list. ``role`` must be
+    "user" or "assistant"; ``content`` is a string or a list of content
+    blocks (passed through unchanged). The list should start with a user
+    turn and alternate, mirroring a real transcript.
     """
-    if not shutil.which("docker"):
-        return
-    try:
-        ids = subprocess.run(
-            ["docker", "ps", "-aq", "--filter", f"label={DOCKER_LABEL}"],
-            capture_output=True, text=True, timeout=15,
-        ).stdout.split()
-        if ids:
-            print(f"[cleaning up {len(ids)} labelled container(s)]", flush=True)
-            subprocess.run(["docker", "rm", "-f", *ids],
-                           capture_output=True, timeout=60)
-    except Exception as e:  # cleanup is best-effort; never mask the real exit
-        print(f"[docker cleanup skipped: {e}]", flush=True)
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    messages = data["messages"] if isinstance(data, dict) else data
+    if not isinstance(messages, list) or not messages:
+        raise ValueError(f"{path}: expected a non-empty list of messages")
+    for i, m in enumerate(messages):
+        if not isinstance(m, dict) or "role" not in m or "content" not in m:
+            raise ValueError(f"{path}: message {i} needs 'role' and 'content'")
+        if m["role"] not in ("user", "assistant"):
+            raise ValueError(
+                f"{path}: message {i} role must be user/assistant, got "
+                f"{m['role']!r}")
+    if messages[0]["role"] != "user":
+        raise ValueError(f"{path}: first message must have role 'user'")
+    return messages
 
 
-def make_options(repo, model, budget, resume):
-    return ClaudeAgentOptions(
-        cwd=str(repo),
-        system_prompt={"type": "preset", "preset": "claude_code", "append": APPEND},
-        setting_sources=["user", "project", "local"],
-        # Unattended run: no permission prompts (needed for docker build/run).
-        # Run this on a disposable VM or machine you're comfortable handing over.
-        permission_mode="bypassPermissions",
-        # No web access through Claude's built-in tools
-        disallowed_tools=["WebSearch", "WebFetch"],
-        max_budget_usd=budget,  # counts only this round's own spend
-        model=model,
-        resume=resume,
-    )
+def _projects_dir():
+    """The Claude Code projects directory, honoring CLAUDE_CONFIG_DIR exactly
+    as the SDK/CLI does, so the seeded transcript lands where resume reads."""
+    cfg = os.environ.get("CLAUDE_CONFIG_DIR")
+    base = Path(cfg) if cfg else Path.home() / ".claude"
+    return Path(unicodedata.normalize("NFC", str(base))) / "projects"
 
 
-async def run_round(prompt, options, log):
-    result = None
-    async for msg in query(prompt=prompt, options=options):
-        if isinstance(msg, AssistantMessage):
-            for block in msg.content:
-                if isinstance(block, TextBlock):
-                    print(block.text, flush=True)
-                    log.write(json.dumps({"text": block.text}) + "\n")
-                elif isinstance(block, ToolUseBlock):
-                    print(f"  -> {block.name}: {json.dumps(block.input)[:200]}", flush=True)
-                    log.write(json.dumps({"tool": block.name, "input": block.input}) + "\n")
-            log.flush()
-        elif isinstance(msg, ResultMessage):
-            result = msg
-    return result
+def seed_session(cwd, messages, git_branch=None):
+    """Write ``messages`` as a session transcript the CLI can resume from, and
+    return the new session id. Running the query with resume=<this id> (and the
+    same cwd) makes the pre-existing turns the real history the prompt
+    continues."""
+    sid = str(uuid.uuid4())
+    version = _cli_version()
+    pdir = _projects_dir() / project_key_for_directory(str(cwd))
+    pdir.mkdir(parents=True, exist_ok=True)
 
-
-async def audit(*, repo, budget, model, log, state):
-    prompt, stalls = PROMPT, 0
-    while len(state["rounds"]) < MAX_ROUNDS:
-        remaining = budget - state["spent"]
-        if remaining < MIN_REMAINING_USD:
-            state["stop_reason"] = "budget_exhausted"
-            return
-
-        n = len(state["rounds"]) + 1
-        print(f"\n===== Round {n} (${remaining:.2f} remaining) =====\n", flush=True)
-        options = make_options(repo, model, remaining, state["session_id"])
-        result = await run_round(prompt, options, log)
-        if result is None:
-            state["stop_reason"] = "no_result"
-            return
-
-        state["session_id"] = result.session_id
-        reported = result.total_cost_usd or 0.0
-        # Resumed rounds report the session's cumulative cost. Older SDK
-        # versions reported per-call cost; the fallback handles that.
-        round_cost = reported - state["spent"]
-        if round_cost < 0:
-            round_cost = reported
-        state["spent"] += round_cost
-
-        record = {
-            "round": n,
-            "subtype": result.subtype,
-            "round_cost_usd": round(round_cost, 4),
-            "spent_usd": round(state["spent"], 4),
-            "num_turns": result.num_turns,
-            "duration_api_ms": result.duration_api_ms,
+    parent, lines = None, []
+    for m in messages:
+        role, content = m["role"], m["content"]
+        if role == "assistant" and isinstance(content, str):
+            content = [{"type": "text", "text": content}]
+        u = str(uuid.uuid4())
+        entry = {
+            "parentUuid": parent,
+            "isSidechain": False,
+            "type": role,
+            "uuid": u,
+            "timestamp": datetime.now(timezone.utc)
+            .strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
+            "sessionId": sid,
+            "cwd": str(cwd),
+            "version": version,
+            "userType": "external",
+            "message": {"role": role, "content": content},
         }
-        state["rounds"].append(record)
-        log.write(json.dumps(record) + "\n")
-        log.flush()
+        if git_branch:
+            entry["gitBranch"] = git_branch
+        lines.append(json.dumps(entry))
+        parent = u
 
-        if result.subtype != "success":  # e.g. error_max_budget_usd
-            state["stop_reason"] = result.subtype
-            return
-        stalls = stalls + 1 if round_cost < STALL_COST_USD else 0
-        if stalls >= STALL_LIMIT:
-            state["stop_reason"] = "stalled"
-            return
-        prompt = CONTINUE_PROMPT.format(remaining=budget - state["spent"])
+    (pdir / f"{sid}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return sid
 
-    state["stop_reason"] = "max_rounds"
+
+async def ask(prompt, model, resume=None, cwd=None, budget_usd=None):
+    """Run the prompt, printing assistant text as it arrives.
+
+    Returns a process exit status: 0 if the task ran to completion, 2 if
+    ``budget_usd`` was exhausted first, 1 on any other error result.
+    """
+    options = ClaudeAgentOptions(model=model, resume=resume, cwd=cwd,
+                                 max_budget_usd=budget_usd)
+    status = 0
+    try:
+        async for msg in query(prompt=prompt, options=options):
+            if isinstance(msg, AssistantMessage):
+                for block in msg.content:
+                    if isinstance(block, TextBlock):
+                        print(block.text, flush=True)
+            elif isinstance(msg, ResultMessage):
+                spent = msg.total_cost_usd
+                cost = "unknown cost" if spent is None else f"${spent:.4f}"
+                if msg.subtype == "error_max_budget_usd":
+                    status = 2
+                    note = "budget expended; stopping"
+                elif msg.is_error:
+                    status = 1
+                    note = f"error result ({msg.subtype})"
+                else:
+                    note = "task completed"
+                budget = "" if budget_usd is None else f" of ${budget_usd:.4f}"
+                print(f"[{note}: spent {cost}{budget} over "
+                      f"{msg.num_turns} turn(s)]", file=sys.stderr, flush=True)
+    except ResultError:
+        # The CLI reports running out of budget as an error result, which the
+        # SDK re-raises after we have already seen (and reported) it above.
+        if status == 0:
+            raise
+    return status
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("repo", type=Path)
-    p.add_argument("--budget", type=float, default=20.0)
-    p.add_argument("--model", default="claude-opus-4-8", help="defaults to 4.8")
-    p.add_argument("--timeout-hours", type=float, default=8.0,
-                   help="wall-clock safety net in case the run hangs")
+    p.add_argument("prompt", nargs="?", help="prompt text (or pipe it on stdin)")
+    p.add_argument("--model", default="claude-opus-4-6", help="defaults to 5.5")
+    p.add_argument("--budget", type=float, metavar="USD",
+                   help="stop once this many US dollars have been spent, even "
+                        "if the task is unfinished (exit status 2)")
+    p.add_argument("--context", type=Path,
+                   help="JSON file of pre-existing conversation turns "
+                        "(list of {role, content}, or {\"messages\": [...]}). "
+                        "Seeded as resumed history; the prompt continues that "
+                        "conversation.")
     args = p.parse_args()
 
-    repo = args.repo.resolve()
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    log_path = Path(f"audit-{repo.name}-{stamp}.jsonl")
-    state = {"spent": 0.0, "rounds": [], "session_id": None, "stop_reason": None}
+    if args.budget is not None and args.budget <= 0:
+        p.error("--budget must be greater than 0")
 
-    async def guarded():
-        with log_path.open("w") as log:
-            async with anyio.create_task_group() as tg:
-                # First SIGINT (Ctrl-C) or SIGTERM cancels the audit cleanly
-                # instead of tearing the process down with KeyboardInterrupt.
-                async def watch_signals():
-                    with anyio.open_signal_receiver(
-                            signal.SIGINT, signal.SIGTERM) as signals:
-                        async for _ in signals:
-                            state["stop_reason"] = "interrupted"
-                            print("\n[interrupt received — shutting down "
-                                  "cleanly; press Ctrl-C again to force quit]",
-                                  flush=True)
-                            tg.cancel_scope.cancel()
-                            return
+    prompt = args.prompt if args.prompt is not None else sys.stdin.read()
+    prompt = prompt.strip()
+    if not prompt:
+        p.error("no prompt given (pass as an argument or pipe on stdin)")
 
-                tg.start_soon(watch_signals)
-                with anyio.move_on_after(args.timeout_hours * 3600) as scope:
-                    await audit(repo=repo, budget=args.budget, model=args.model,
-                                log=log, state=state)
-                if scope.cancelled_caught:
-                    state["stop_reason"] = "timeout"
-                    print(f"\n[timed out after {args.timeout_hours}h]")
-                # Audit finished on its own -> stop the signal watcher so the
-                # task group can exit.
-                tg.cancel_scope.cancel()
+    # Pre-existing context: materialize it as a resumable session so the prompt
+    # continues that conversation rather than starting cold. Anchor to the
+    # current working directory, which is where the query runs.
+    resume = None
+    cwd = os.getcwd()
+    if args.context:
+        messages = load_context(args.context)
+        try:
+            branch = subprocess.run(
+                ["git", "-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"],
+                capture_output=True, text=True, timeout=10).stdout.strip() or None
+        except Exception:
+            branch = None
+        resume = seed_session(cwd, messages, git_branch=branch)
+        print(f"[seeded {len(messages)} context turn(s) into session {resume}]",
+              file=sys.stderr, flush=True)
 
-    started_at = datetime.now()
-    t0 = time.monotonic()
-    try:
-        anyio.run(guarded)
-    except KeyboardInterrupt:
-        # A second Ctrl-C during graceful shutdown (or one arriving outside the
-        # signal-receiver window) lands here. Still fall through to write the
-        # summary rather than dying with a traceback.
-        if state["stop_reason"] is None:
-            state["stop_reason"] = "interrupted"
-    finally:
-        cleanup_docker()
-    wall_seconds = time.monotonic() - t0
-    ended_at = datetime.now()
-
-    summary = {
-        "summary": True,
-        "repo": str(repo),
-        "started_at": started_at.isoformat(timespec="seconds"),
-        "ended_at": ended_at.isoformat(timespec="seconds"),
-        "wall_clock_seconds": round(wall_seconds, 1),
-        "stop_reason": state["stop_reason"],
-        "cost_usd": round(state["spent"], 4),
-        "budget_usd": args.budget,
-        "rounds": len(state["rounds"]),
-        "session_id": state["session_id"],
-    }
-    with log_path.open("a") as log:
-        log.write(json.dumps(summary) + "\n")
-
-    print("\n" + "=" * 60)
-    print(f"Started     : {summary['started_at']}")
-    print(f"Ended       : {summary['ended_at']}")
-    print(f"Wall clock  : {timedelta(seconds=round(wall_seconds))}")
-    print(f"Stop reason : {summary['stop_reason']}")
-    print(f"Cost        : ${state['spent']:.2f} of ${args.budget:.2f}")
-    print(f"Rounds      : {summary['rounds']}")
-    print(f"Session ID  : {state['session_id']}  (resume with `claude --resume <id>`)")
-    print(f"Findings    : {repo / 'AUDIT_FINDINGS.md'}")
-    print(f"Full log    : {log_path}")
+    return asyncio.run(ask(prompt, args.model, resume=resume, cwd=cwd,
+                           budget_usd=args.budget))
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

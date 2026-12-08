@@ -334,7 +334,11 @@ def parse_corpus_entry(md_path: Path, testcases_dir: Path, root: Path) -> dict:
 
 
 # Keys this extractor owns; everything else in an existing record (reproduction,
-# reclamation, uaf_spec, oracle output, ...) is preserved on re-generation.
+# reclamation, uaf_spec, oracle output, required_build, ...) is preserved on
+# re-generation. required_build is a manually curated field recording a specific
+# commit/build a record needs when its report gives no usable version (e.g.
+# "nightly"/"master") or needs a build newer than any numbered release; it is
+# NOT derivable from the corpus, so the extractor never writes or clears it.
 GENERATED_KEYS = frozenset(
     {"id", "testcase_path", "php_version", "created", "env_vars", "cli_args",
      "testcase_candidates", "aux_files"}
