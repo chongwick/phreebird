@@ -34,7 +34,7 @@
         "ASAN_OPTIONS": "detect_leaks=0",
         "USE_ZEND_ALLOC": "0"
       },
-      "hits": 1,
+      "hits": 5,
       "sanitizer_report": {
         "access_size": 2,
         "access_type": "READ",
@@ -131,7 +131,7 @@
       "timeouts": 0,
       "trigger_rate": 1.0
     },
-    "n_runs": 1,
+    "n_runs": 5,
     "release": {
       "cli_args": [
         "-d",

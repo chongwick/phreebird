@@ -8,11 +8,11 @@
         "pass": true
       },
       "gdb_read": {
-        "detail": "5/5 runs leaked fresh 16B SECRET via guarded userspace fault at distinct addresses",
-        "pass": true
+        "detail": "Invalidated: decoy UAF / piggybacks on Bug 20518 (unserialize arData UAF)",
+        "pass": false
       }
     },
-    "proven": true,
+    "proven": false,
     "runs": 5,
     "secret_size": 16,
     "target_env": "READ_TARGET_ADDR",
@@ -46,7 +46,7 @@
         "ASAN_OPTIONS": "detect_leaks=0",
         "USE_ZEND_ALLOC": "0"
       },
-      "hits": 1,
+      "hits": 5,
       "sanitizer_report": {
         "access_size": 8,
         "access_type": "WRITE",
@@ -123,7 +123,7 @@
       "timeouts": 0,
       "trigger_rate": 1.0
     },
-    "n_runs": 1,
+    "n_runs": 5,
     "release": {
       "cli_args": [],
       "crashed": false,

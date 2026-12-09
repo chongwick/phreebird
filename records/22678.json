@@ -8,14 +8,34 @@
         "pass": true
       },
       "gdb_read": {
-        "detail": "5/5 runs leaked fresh 16B SECRET via guarded userspace fault at distinct addresses",
-        "pass": true
+        "detail": "Invalidated: decoy UAF / piggybacks on Bug 20518 (unserialize arData UAF)",
+        "pass": false
       }
     },
-    "proven": true,
+    "proven": false,
     "runs": 5,
     "secret_size": 16,
     "target_env": "READ_TARGET_ADDR",
+    "uaf_pinned": true
+  },
+  "arbitrary_write": {
+    "addr_env": "WRITE_TARGET_ADDR",
+    "canary_env": "WRITE_CANARY",
+    "canary_size": 16,
+    "clean_runs": 5,
+    "oracle": "gdb_canary_write",
+    "phases": {
+      "clean_run": {
+        "detail": "5/5 clean runs exited 0 and wrote fresh 16B WRITE_CANARY",
+        "pass": true
+      },
+      "gdb_write": {
+        "detail": "Invalidated: decoy UAF / piggybacks on Bug 20518 (unserialize arData UAF)",
+        "pass": false
+      }
+    },
+    "proven": false,
+    "runs": 5,
     "uaf_pinned": true
   },
   "cli_args": [],
@@ -24,20 +44,20 @@
   "id": "22678",
   "php_version": "8.6.0-dev",
   "reclamation": {
-    "clean_runs": 5,
+    "clean_runs": 1,
     "oracle": "gdb_canary",
     "phases": {
       "clean_run": {
-        "detail": "5/5 clean runs exited 0 without crash",
+        "detail": "1/1 clean runs exited 0 without crash",
         "pass": true
       },
       "gdb_canary": {
-        "detail": "5/5 runs matched fresh random CANARY at use_site (85 total hits)",
+        "detail": "1/1 runs matched fresh random CANARY at use_site (17 total hits)",
         "pass": true
       }
     },
     "proven": true,
-    "runs": 5
+    "runs": 1
   },
   "reproduction": {
     "asan": {
@@ -46,7 +66,7 @@
         "ASAN_OPTIONS": "detect_leaks=0",
         "USE_ZEND_ALLOC": "0"
       },
-      "hits": 1,
+      "hits": 5,
       "sanitizer_report": {
         "access_size": 8,
         "access_type": "READ",
@@ -133,7 +153,7 @@
       "timeouts": 0,
       "trigger_rate": 1.0
     },
-    "n_runs": 1,
+    "n_runs": 5,
     "release": {
       "cli_args": [],
       "crashed": true,
