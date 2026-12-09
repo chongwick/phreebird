@@ -1,0 +1,54 @@
+Bug 23259 — Read Primitive: DENIED
+
+UAF: php_stream freed in _php_stream_free (streams.c:421), then accessed at
+offset 144 (ctx field) by php_stream_error_operation_end_for_stream in
+zif_fclose (file.c:782). Requires build 8.6-94e8c54.
+
+The read oracle requires secret_page_faults > 0 (the code must dereference a
+pointer to READ_TARGET_ADDR) and the secret hex in stdout. Both requirements
+are unachievable for this bug.
+
+Barrier 1 — error_count gate prevents ctx dereference:
+php_stream_error_operation_end_for_stream checks op->error_count at line 544.
+If error_count == 0, it returns at line 550 WITHOUT reading stream->ctx. The
+ctx field (offset 144) is only dereferenced when errors exist. Stream errors
+are recorded via php_stream_wrapper_error / php_stream_error_add, used only by
+plain_wrapper.c during open (not close). No wrapper generates stream errors
+during the close path inside _php_stream_free. With fopen disabled, we cannot
+create phar:// or custom-wrapper streams whose close path might error. The
+only available stream creation (stream_socket_server, tmpfile) produces
+streams whose close is clean — error_count stays 0.
+
+Nested-operation isolation prevents workaround: stream functions called in the
+destructor (the spray window) each wrap their own error_operation_begin/end,
+so their errors stay in the nested operation and do not spill into fclose's
+outer operation. trigger_error() generates PHP errors, not stream errors.
+
+Barrier 2 — no path from UAF access to stdout:
+Even if error_count were > 0, PHP_STREAM_CONTEXT(stream) expands to
+(stream->ctx ? stream->ctx->ptr : NULL), a double-dereference through
+zend_resource (gc(8) + handle(8) + type(4) + pad(4) + ptr(8)) → ptr at
+offset 24. The result is passed to php_stream_error_operation_end(context),
+which calls php_stream_get_error_mode(context) → reads context->options (a
+zval/HashTable at context+8). This chain:
+  1. Requires three levels of valid pointer indirection from offset 144
+  2. Would crash following random memory at any level
+  3. Never outputs memory contents to stdout — it only processes internal
+     error state (store/report/free error entries)
+
+The error handler callback (context->options["stream"]["error_handler"]) could
+theoretically be reached, but requires a fully valid php_stream_context with a
+valid HashTable containing the right keys — impossible to construct from raw
+spray bytes at a single allocation offset.
+
+Alternative approaches considered and rejected:
+- Separate read mechanism in destructor: PHP provides no arbitrary memory read.
+  The unserialize R: technique requires a HashTable arData UAF (different bug
+  class). FFI is disabled (ffi.enable=false).
+- Creating phar streams without fopen: Phar class can create archives but
+  returns no stream resource. SplFileObject wraps streams but doesn't expose
+  the resource for fclose, and its destructor goes through the resource
+  destructor (different code path, not zif_fclose).
+- Custom wrapper via stream_wrapper_register: Registered but can't be opened —
+  fopen/file_get_contents/readfile/file are all disabled. get_meta_tags and
+  include open streams internally but don't return resources for fclose.

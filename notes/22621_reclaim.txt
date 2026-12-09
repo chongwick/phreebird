@@ -1,0 +1,93 @@
+22621 — reclaim primitive analysis
+===================================
+
+BUG OVERVIEW
+------------
+XSLT external document UAF. During XSLTProcessor::transformToXml(), the
+document() function loads an external XML file, creating xmlNodes via
+libxml2's system malloc (120 bytes each). After transformation,
+xsltFreeTransformContext(ctxt) at xsltprocessor.c:413 frees the external
+document's xmlNodes via xmlFreeDoc → xmlFreeNodeList → free().
+
+A DOMNameSpaceNode captured during transformation retains a pointer to
+the freed external document's root xmlNode. Accessing $stored_ns->parentNode
+triggers php_dom_object_get_data(obj) at php_dom.c:324, which dereferences
+obj->_private (offset 0, 8 bytes) on the freed xmlNode.
+
+RECLAIM ORACLE RESULT: NOT PROVEN
+-----------------------------------
+The reclaim oracle cannot confirm reclamation due to a fundamental spec
+mismatch between free_ptr and use_ptr.
+
+Spec:
+  free_site:  ext/xsl/xsltprocessor.c:413
+  free_ptr:   (void *)ctxt          → xsltTransformContextPtr (large struct, ~500+ bytes)
+  use_site:   ext/dom/php_dom.c:324
+  use_ptr:    (void *)obj           → xmlNodePtr (120 bytes)
+  access_offset: 0
+  access_size: 8
+
+The GDB oracle at the free_site evaluates (void *)ctxt and records it in
+freed_ptrs. At the use_site, it evaluates (void *)obj and checks whether
+obj is in freed_ptrs. Since ctxt (the XSLT transform context) and obj
+(the freed xmlNode) are different allocations at different addresses with
+different sizes, this check always fails → stale_ptr_hits = 0 →
+reclaimed_hits = 0.
+
+The actual freed object (the xmlNode) is freed INSIDE xsltFreeTransformContext,
+not at line 413 itself. The free chain is:
+  xsltFreeTransformContext(ctxt)         ← breakpoint here, records ctxt
+    → xsltFreeDocuments(ctxt)
+      → xmlFreeDoc(doc)
+        → xmlFreeNodeList(doc->children)
+          → free(xmlNode)               ← actual free of the 120-byte xmlNode
+
+For the oracle to work, the free_site would need to be inside xmlFreeNodeList
+(libxml2 shared library) where the actual xmlNode pointer is available, or
+the free_ptr expression would need to somehow reference the xmlNode being
+freed from the outer scope at line 413, which is not possible.
+
+RECLAIM FEASIBILITY (INDEPENDENT OF ORACLE)
+--------------------------------------------
+The UAF is real and confirmed by ASAN (120-byte heap-use-after-free at offset 0,
+READ). In principle, reclamation of the freed xmlNode IS possible:
+
+1. The freed object is 120 bytes allocated via system malloc (libxml2's
+   xmlMalloc, which defaults to libc malloc).
+
+2. After xsltFreeTransformContext, the freed xmlNode goes into glibc's
+   tcache or small bin for 128-byte chunks (120 + 8 header).
+
+3. Reclaim approach: spray 120-byte system-malloc allocations with canary
+   at offset 0. The best method is creating DOMComment nodes with 119-byte
+   content — each createComment allocates:
+     - 1 xmlNode (120 bytes, _private=0)
+     - 1 content string via xmlStrdup (120 bytes, canary at offset 0)
+
+4. Challenge: Due to tcache LIFO ordering, the xmlNode allocation happens
+   first in xmlNewComment, so it reclaims the freed slot before the content
+   allocation. With only ~3 freed 120-byte xmlNodes from the external
+   document, the reclaim probability per spray pair is ~50%.
+
+5. Additional challenge: Once reclaimed, accessing $stored_ns->parentNode
+   interprets the canary bytes at offset 0 as a php_libxml_node_ptr*
+   (a pointer), causing SIGSEGV when PHP follows it. The canary is random
+   hex, making it an invalid pointer. This crash prevents clean exit (exit 0)
+   as required by both oracle phases.
+
+CONCLUSION
+----------
+The reclaim primitive is NOT CONFIRMABLE with the current oracle spec.
+The bug is a genuine UAF, but:
+
+1. The spec's free_ptr points to the wrong object (xsltTransformContext
+   instead of the xmlNode being freed).
+
+2. Even with a corrected spec, achieving clean exit after reclaiming
+   with an arbitrary canary would require the canary to form valid pointer
+   values at offset 0, which is incompatible with random canary verification.
+
+To fix the spec, the free_site should target the actual xmlNode free
+inside xmlFreeNodeList (libxml2), e.g.:
+  free_site: xmlFreeNodeList (or the free() call within it)
+  free_ptr: (void *)node   (the xmlNode being freed in the loop)

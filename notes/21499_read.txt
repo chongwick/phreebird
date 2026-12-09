@@ -1,0 +1,49 @@
+Bug 21499 — Read Primitive (PROVEN)
+
+UAF: RecursiveArrayIterator child stores intern->bucket pointer into parent's
+packed arData. When parent is freed (unset), bucket becomes dangling.
+child->__construct($arr) with refcount>1 triggers Z_TRY_DELREF(intern->bucket->val)
+on freed memory at spl_array.c:979, followed by ZVAL_COPY writing to freed memory.
+
+Strategy: Two-part approach using independent mechanisms.
+
+Part 1 — Stale pointer hit at use_site:
+  Free parent's packed arData (136 bytes → bin 160). Spray bin 160 with 135-byte
+  strings (_ZSTR_STRUCT_SIZE(135) = 24+135+1 = 160). The string's len field (at
+  allocation+16) has byte 0 = 0x87 (135), byte 1 = 0x00. At the bucket position
+  (allocation+8), type_flags = len byte 1 = 0x00, so Z_TRY_DELREF is a no-op.
+  ZVAL_COPY writes the dup'd array zval to the sprayed string (corrupting h and len
+  fields), which is harmless.
+
+  SplFixedArray spray was attempted but causes SIGSEGV during __construct when
+  spray count >= 10 objects — likely due to heap metadata corruption from the
+  ZVAL_COPY writeback interacting with the allocator's bin-160 page bookkeeping.
+  String spray avoids this because string internals are simpler (no object vtable
+  or destructor chain).
+
+Part 2 — Secret read via unserialize arData trick (20518 pattern):
+  Forge IS_STRING (type=6, type_flags=0, non-refcounted) with str = target - 16:
+    str->gc  at target-16  (page data, zeros)
+    str->h   at target-8   (page data, zeros)
+    str->len at target+0   = secret[0..7] as uint64 length
+    str->val at target+8   = secret[8..15] as string content
+
+  The unserialize arData UAF (bug 20518 pattern) sprays 295-byte strings (bin 320)
+  with the fake IS_STRING zval at Bucket[0].val (allocation+64 = content[40]).
+  R: values resolve to the sprayed data, giving PHP-level access to the fake string.
+
+  type_flags=0 avoids GC_ADDREF writes to the PROT_NONE target page. strlen() and
+  substr() perform read-only access:
+    Phase 1 (GDB): strlen reads str->len at target → SIGSEGV on PROT_NONE page.
+      GDB catches it, maps the page readable, continues. Script reads and outputs
+      the secret.
+    Phase 2 (Clean): LD_PRELOAD maps the page PROT_READ. strlen/substr read
+      successfully. No crash.
+
+  Reconstruction: pack("P", strlen($val)) . substr($val, 0, 8) = 16-byte secret.
+
+Build: 8.6-orig (unpatched). Same build as 20518, so the unserialize arData UAF
+is present in the same binary.
+
+Circular reference leak prevents efree on oracle pages during shutdown.
+register_shutdown_function(exit(0)) ensures clean exit.

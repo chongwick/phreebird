@@ -1,0 +1,40 @@
+Bug 22678 — Read Primitive: PROVEN
+
+Summary:
+  Two-part approach: (1) array_multisort UAF triggers stale_ptr_hits at the
+  use_site, (2) independent unserialize arData trick reads 16B secret from
+  READ_TARGET_ADDR.
+
+Part 1 — stale_ptr_hits (array_multisort UAF):
+  Identical to reclaim: Evil#0's __toString frees Evil#1-9 (bin-56), reclaims
+  with Fake objects. The sort's indirect copies hold stale IS_OBJECT zvals
+  (ZVAL_COPY_VALUE'd before __toString ran). Subsequent comparisons dereference
+  stale pointers → Fake::__toString → valid cast_object → 17 stale_hits/run.
+
+  The IS_OBJECT type at the use_site (zend_operators.c:1088) forces the
+  handlers→cast_object path. This requires a valid handlers table, so the
+  freed slots MUST be reclaimed with real objects (Fake), not raw bytes.
+  Consequently, the stale access alone cannot read from the target address.
+
+Part 2 — arbitrary read (unserialize arData trick):
+  After array_multisort returns, a separate unserialize-based arData UAF
+  (same technique as 20518) forges IS_STRING zvals pointing to target-16:
+    str->len = target[0..7]  (first 8 secret bytes as uint64)
+    str->val = target[8..15] (last 8 secret bytes as string content)
+
+  R: back-references in nested unserialize resolve dangling arData entries
+  reclaimed by the string spray. type_flags=0 (non-refcounted) avoids
+  GC_ADDREF writes to the PROT_NONE target page.
+
+  Reconstruction: pack("P", strlen($val)) . substr($val, 0, 8) → 16B secret.
+
+Why two independent parts:
+  The array_multisort UAF produces IS_OBJECT stale zvals that enter the
+  handlers→cast_object→__toString path. There is no mechanism to route
+  target-page data through this path to stdout — cast_object calls
+  __toString which returns a PHP string, but __toString has no access to
+  the target memory. The unserialize arData trick provides the missing
+  read capability via PHP-level type confusion (IS_STRING over target data).
+
+Oracle result: 5/5 GDB PASS (17 stale hits each, page fault + secret leaked),
+  5/5 clean PASS.

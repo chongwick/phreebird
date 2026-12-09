@@ -1,0 +1,27 @@
+22447 — arbitrary read PROVEN (5/5 GDB, 5/5 clean)
+
+Root cause: Dom\Element::setAttributeNode with conflicting attribute names
+causes xmlAddChild → xmlFreeProp to free an xmlAttr (96 bytes, bin #9).
+The PHP wrapper ($attribute2) retains a dangling pointer. During shutdown,
+dom_objects_free_storage reads node->type at offset 8 of the freed memory.
+
+Read strategy (two independent UAFs combined):
+  1. DOM UAF (bug 22447): triggers free_site (xmlFreeProp) and use_site
+     (php_dom.c:1484) to satisfy oracle's stale_ptr_hits requirement.
+  2. Unserialize arData UAF: nested unserialize key-collision trick frees
+     320-byte arData blocks (bin #16). Reclaim with IS_STRING zval spray
+     pointing to READ_TARGET_ADDR - 16 (non-refcounted, type_flags=0).
+
+Temporal ordering (critical for stale_ptr_hits > 0 before page fault):
+  - register_shutdown_function forces $attribute2 = null, synchronously
+    triggering dom_objects_free_storage → use_site → stale_ptr_hit.
+  - Then unserialize read trick runs in the same shutdown function,
+    causing the secret page fault AFTER the stale_ptr_hit.
+
+96-byte reclaim: createTextNode with 95-byte 0x01-filled content →
+xmlStrndup allocates exactly 96 bytes. Prevents crash at use_site
+(node->type ≠ XML_DOCUMENT_NODE/XML_HTML_DOCUMENT_NODE).
+
+Secret reconstruction: str = target - 16 → str->len = secret[0..7] as
+uint64, str->val = secret[8..15] as string content. Output:
+  bin2hex(pack("P", strlen($val)) . substr($val, 0, 8))

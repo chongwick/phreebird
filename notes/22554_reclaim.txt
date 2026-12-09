@@ -1,0 +1,80 @@
+22554 reclaim: NOT PROVEN — structurally infeasible with current oracle
+
+== Bug Summary ==
+XPath callback UAF: during DOMXPath::query with php:functionString predicate,
+the callback removes a child element (removeChild + unset), freeing xmlNode
+structures. After XPath finishes evaluation, php_xpath_eval iterates the result
+nodeTab and accesses the freed node's type field at xpath.c:338.
+
+  free_site: ext/libxml/libxml.c:318  (xmlFreeNode(node))
+  use_site:  ext/dom/xpath.c:338      (node->type == XML_NAMESPACE_DECL)
+  access_offset: 8, access_size: 4
+  freed object: xmlNode (120 bytes → Zend MM bin-128)
+
+== Why Reclaim Is Infeasible ==
+
+The access_offset=8 falls at a METADATA position in every possible bin-128
+allocation type. There is no way to place arbitrary bytes at offset 8 while
+keeping offset 0-7 valid for the subsequent code that runs after the oracle
+check.
+
+After the oracle verifies the canary at the use_site breakpoint, the C code
+continues and immediately calls php_dom_create_object(node, ...), which:
+  1. Reads node->_private (offset 0-7)
+  2. If non-NULL: casts to dom_object* and dereferences → SIGSEGV
+  3. If NULL: creates wrapper, accesses node->doc (offset 64) → SIGSEGV if garbage
+
+The oracle requires exit 0 with no crash (reclaim_oracle has no --allow-crash).
+
+Allocation types considered for bin-128 reclaim:
+
+  zend_string (len=103, 128 bytes):
+    offset 0-3: refcount (1)
+    offset 4-7: type_info (0x0106 for IS_STRING)
+    offset 8-15: hash h (0 if not computed, or computed value)
+    → _private = 0x0000010600000001 → invalid pointer → SIGSEGV
+    → hash not controllable from PHP (DJBX33A preimage requires ~16M iterations)
+
+  xmlStrdup content buffer (127 chars + NUL = 128 bytes):
+    offset 0-127: user-controlled content
+    → CAN place canary at offset 8
+    → BUT offset 0-7 must be non-null (xmlStrdup stops at NUL)
+    → non-null _private → php_dom_create_object dereferences garbage → SIGSEGV
+    → null bytes in canary also prevent correct allocation (xmlStrdup truncates)
+
+  SplFixedArray(8) internal storage (8 × 16 = 128 bytes, ecalloc zero-filled):
+    offset 0-7: zval[0].value (0 for IS_LONG with value 0)
+    offset 8-11: zval[0].u1.type_info (constrained: 0x04 for IS_LONG, etc.)
+    → _private = 0 → NULL ✓ (if value=0)
+    → BUT type_info is constrained to valid PHP types, cannot be arbitrary canary
+
+  Packed array arPacked (8 elements = 128 bytes):
+    Same layout as SplFixedArray — zval type_info at offset 8 not controllable
+
+  New xmlNode via DOM methods (120 bytes → bin-128):
+    offset 0-7: _private (NULL initially → safe)
+    offset 8-11: xmlElementType (1=ELEMENT, 3=TEXT, etc. — small fixed values)
+    offset 64-71: doc (valid pointer)
+    → No crash, but type field is 1-21, not the random canary
+
+== Signal Handler Attempts ==
+
+  pcntl_signal(SIGSEGV, function(){ exit(0); }):
+    → Infinite loop: SIGSEGV in C code, handler sets flag, faulting instruction
+      retried → SIGSEGV again. Results in timeout (rc=124).
+
+  pcntl_signal(SIGSEGV, function(){ throw new Error(); }):
+    → Same infinite loop. Exceptions can't unwind through C stack frames.
+
+== Conclusion ==
+
+The reclaim primitive cannot be demonstrated for this bug because:
+  1. access_offset=8 overlaps with metadata headers in all Zend MM allocation types
+  2. Any reclaim that places the canary at offset 8 corrupts _private (offset 0-7)
+  3. php_dom_create_object unconditionally dereferences _private after the oracle check
+  4. PHP provides no mechanism to catch SIGSEGV in C extension code
+  5. reclaim_oracle.py has no --allow-crash flag
+
+The UAF itself is real (ASAN-confirmed, trigger_rate=1.0, release crashes with rc=139).
+The read and write primitives may still be exploitable via different spray strategies
+that don't require the oracle's post-check code path to succeed.

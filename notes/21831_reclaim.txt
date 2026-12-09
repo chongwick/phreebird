@@ -1,0 +1,55 @@
+BUG 21831 — RECLAIM PRIMITIVE: DENIED
+
+## UAF Summary
+SplObjectStorage::removeAllExcept iterates over storage elements and calls
+spl_object_storage_contains(other, element->obj) for each. The "other" storage
+(class S extending SplObjectStorage) overrides getHash(), which calls
+$this->other->offsetUnset($obj), freeing the element (spl_SplObjectStorageElement,
+24 bytes) via spl_object_storage_dtor → efree(el) at spl_observer.c:123. After
+getHash returns, removeAllExcept reads element->obj from the freed memory at
+spl_observer.c:631.
+
+The UAF is confirmed: the oracle detects the stale pointer at the use_site.
+
+## Spec Fix
+The original spec had use_ptr="(void *)intern" which is wrong — intern is the
+SplObjectStorage structure, not the freed element. At spl_observer.c:631 in the
+release binary, register x22 holds the stale element pointer (loaded at 0x74962c
+from the ZEND_HASH_FOREACH_PTR Bucket, callee-saved across the contains call).
+Changed use_ptr to "(void *)$x22".
+
+## Why Reclaim Fails
+The freed allocation is 24 bytes → Zend MM bin #2. The oracle requires the
+RECLAIM_CANARY (8 random bytes) at access_offset=0 within the freed 24-byte slot.
+
+Bin #2 (24 bytes) cannot be reclaimed from PHP userland with arbitrary content
+at offset 0:
+
+1. zend_string spray (the standard reclaim technique) is impossible:
+   _ZSTR_STRUCT_SIZE(n) = 24 + n + 1 = minimum 25 bytes → bin #3 (32 bytes).
+   Bin #3 allocations cannot reclaim bin #2 freed slots.
+
+2. zend_reference (exactly 24 bytes, bin #2):
+   offset 0-3: gc.refcount (uint32, starts at 1-2)
+   offset 4-7: gc.u.type_info (fixed to IS_REFERENCE_EX = 0x030A)
+   Cannot match arbitrary canary bytes.
+
+3. spl_SplObjectStorageElement via attach() (exactly 24 bytes, bin #2):
+   offset 0-7: obj pointer (zend_object*, heap address, uncontrollable)
+   offset 8-23: inf zval (controllable, but wrong offset)
+
+4. zend_hash_*_update_mem paths (also 24-byte emalloc + memcpy):
+   The memcpy'd data is the spl_SplObjectStorageElement struct, same problem —
+   offset 0 is always the obj pointer.
+
+5. No other PHP-userland triggerable allocation in the 17-24 byte range has
+   user-controllable content at offset 0. All bin-2 allocations start with
+   either gc headers or struct pointers.
+
+The access_offset=0 falls in the struct header region for every possible bin-2
+allocation type, making arbitrary byte placement impossible without FFI (disabled)
+or fopen-based memory access (disabled).
+
+## Verdict
+DENIED — the UAF is real and triggerable, but the 24-byte bin cannot be
+reclaimed with controlled content at the access offset from sandboxed PHP.

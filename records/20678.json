@@ -3,7 +3,23 @@
   "created": "2025-12-10T15:12:44Z",
   "env_vars": {},
   "id": "20678",
-  "php_version": null,
+  "php_version": "8.6.0-dev",
+  "reclamation": {
+    "clean_runs": 1,
+    "oracle": "gdb_canary",
+    "phases": {
+      "clean_run": {
+        "detail": "clean run 1/1 failed (rc=139, crashed=True)\n",
+        "pass": false
+      },
+      "gdb_canary": {
+        "detail": "run 1/1: inferior crashed with signal SIGSEGV",
+        "pass": false
+      }
+    },
+    "proven": false,
+    "runs": 1
+  },
   "reproduction": {
     "asan": {
       "candidate": "records/testcases/20678/20678.alt1.php",

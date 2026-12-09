@@ -1,0 +1,49 @@
+Bug 23729 — DOMXPath UAF reclaim primitive
+===========================================
+
+Root cause:
+  Re-invoking DOMXPath::__construct during XPath evaluation via
+  php:function callback frees the xmlXPathContext (C1) while
+  xmlXPathEvalExpression still holds a stale ctxp pointer.
+  After the callback, ctxp->node = NULL writes to freed memory at P+8.
+
+Allocation details:
+  xmlXPathContext = 376 bytes → glibc chunk_size 384 → tcache bin 22.
+  libxml2 uses system malloc (not Zend MM) in this build.
+
+Reclaim strategy:
+  Inside the callback:
+  1. $xpath->__construct($d2) — frees C1, pushes 384-byte chunk to tcache
+  2. $textNode->data = $content — xmlNodeSetContentLen calls
+     xmlStrndup(content, 375) → xmlMalloc(376) → pops C1 from tcache,
+     memcpy copies our content (including canary) into P[0..374]
+
+  Content layout: 16 zero bytes + 8-byte canary at P+16 + zero filler.
+  Zero bytes at P+0 (ctxp->doc=NULL) and P+40 (ctxp->funcHash=NULL)
+  prevent crashes when the evaluator accesses these fields post-callback.
+
+XPath expression:
+  php:function("evil") — no string() wrapper.
+  Using string(php:function("evil")) would trigger xmlXPathFunctionLookup
+  for string() after the callback, accessing ctxp->funcHash (P+40) which
+  is now zero/garbage → crash.
+
+Spec adjustments:
+  The binary's debug info is from builds/8.6-94e8c54 source, where:
+  - xmlXPathFreeContext(oldctx) is at line 159 (not 142)
+  - ctxp->node = NULL is at line 311 (not 297)
+
+  access_offset changed from 8 to 16 because GDB's breakpoint at line 311
+  resolves to 0x44b994 (is_stmt on line 313's cbz), which is AFTER the
+  str xzr,[x19,#8] at 0x44b988. The write ctxp->node=NULL zeroes P+8
+  before the oracle checks. P+16 is unaffected and retains the canary.
+
+  DWARF line table confirms line 311 at 0x44b988 lacks is_stmt flag;
+  GDB advances to the next is_stmt at 0x44b994 (line 313).
+
+Register mapping (release build, aarch64):
+  free_ptr: x22 = oldctx (at ext/dom/xpath.c:159)
+  use_ptr:  x19 = ctxp   (at ext/dom/xpath.c:311)
+  Both point to the same freed allocation C1.
+
+Verdict: PROVEN (5/5 GDB, 5/5 clean)

@@ -3,7 +3,23 @@
   "created": "2026-04-22T13:06:59Z",
   "env_vars": {},
   "id": "21831",
-  "php_version": null,
+  "php_version": "8.6.0-dev",
+  "reclamation": {
+    "clean_runs": 1,
+    "oracle": "gdb_canary",
+    "phases": {
+      "clean_run": {
+        "detail": "1/1 clean runs exited 0 without crash",
+        "pass": true
+      },
+      "gdb_canary": {
+        "detail": "run 1/1: stale pointer reached at use_site (1 time(s)), but memory[P+0:+8] never matched CANARY",
+        "pass": false
+      }
+    },
+    "proven": false,
+    "runs": 1
+  },
   "reproduction": {
     "asan": {
       "cli_args": [],

@@ -3,7 +3,23 @@
   "created": "2026-07-02T14:25:01Z",
   "env_vars": {},
   "id": "22554",
-  "php_version": null,
+  "php_version": "8.6.0-dev",
+  "reclamation": {
+    "clean_runs": 1,
+    "oracle": "gdb_canary",
+    "phases": {
+      "clean_run": {
+        "detail": "clean run 1/1 failed (rc=124, crashed=False)\n[*] 22554 XPath callback UAF reclaim PoC\n[+] sprayed 50 content buffers (bin-128)\n",
+        "pass": false
+      },
+      "gdb_canary": {
+        "detail": "run 1/1: inferior crashed with signal SIGSEGV",
+        "pass": false
+      }
+    },
+    "proven": false,
+    "runs": 1
+  },
   "reproduction": {
     "asan": {
       "candidate": "records/testcases/22554/22554.alt1.php",

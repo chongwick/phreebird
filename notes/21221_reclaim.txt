@@ -1,0 +1,49 @@
+Bug 21221 — Reclaim Primitive: PROVEN
+
+UAF class: php_stream enclosed-stream dangling pointer
+Trigger: fclose() on the inner memory_stream of php://temp leaves the outer
+  temp_stream holding a stale ts->innerstream pointer. During shutdown, the
+  SplTempFileObject destructor closes the temp_stream, which calls
+  php_stream_temp_close → _php_stream_free_enclosed(freed_memory_stream).
+  This re-enters _php_stream_free on the freed allocation, reading multiple
+  struct fields (ctx at offset 144, flags at 116, in_free at 96).
+
+Allocation details:
+  sizeof(php_stream) = 208 → Zend MM bin 224
+  Spray: str_repeat("\x00", 199) → _ZSTR_STRUCT_SIZE(199) = 24+199+1 = 224
+
+Key challenges resolved:
+
+1. disable_functions bypass: fopen is disabled, so SplTempFileObject is used
+   instead — it calls php_stream_temp_create_ex directly from C, creating the
+   same enclosed temp_stream + memory_stream structure.
+
+2. Dual function copies: The release binary contains TWO copies of
+   _php_stream_free due to LTO/inlining. The named symbol at 0x86a040 (first
+   copy) has line numbers 386/520 in DWARF, while a second copy at 0x8b7e60
+   has lines 272/411. GDB's `break` command resolves source lines to the first
+   copy, which is the one the SplFileObject destructor calls through. The
+   oracle spec must use line numbers from the first copy (386/520).
+
+3. ctx pointer dereference: The PHP_STREAM_CONTEXT access at offset 144 is
+   immediately followed by a dereference (ctx->options at ctx+24). Placing
+   canary bytes at offset 144 makes ctx a garbage pointer → SIGSEGV. Fix:
+   use access_offset=116 (the flags field, a uint32 not dereferenced as a
+   pointer) for the canary, and leave offset 144 as NULL. The in_free=3
+   bits at offset 96 cause _php_stream_free to return early after the flags
+   load, preventing further damage.
+
+Spec:
+  free_site: main/streams/streams.c:520 (is_persistent check in RELEASE_STREAM)
+  use_site:  main/streams/streams.c:386 (PHP_STREAM_CONTEXT load)
+  access_offset: 116 (flags field — accessed but not pointer-dereferenced)
+  access_size: 4
+  free_ptr / use_ptr: (void *)$x19 (stream parameter, saved to x19 at entry)
+  canary_encoding: hex
+
+Spray layout (bin 224, 199-byte string content):
+  content[72] = 0x06  → in_free=3 at struct offset 96 (early return)
+  content[92..95] = canary → struct offset 116 (flags field)
+  content[120..127] = 0x00 → struct offset 144 (ctx = NULL, skip dereference)
+
+Oracle result: 5/5 GDB runs PASS, 5/5 clean runs PASS

@@ -1,0 +1,81 @@
+Bug 22122 — Reclaim Primitive Analysis
+=======================================
+
+VERDICT: NOT PROVEN (structural limitation — canary placement infeasible at offset 16)
+
+Root Cause
+----------
+SQLite3 authorizer callback UAF. Auth object (56 bytes, bin-56) registered as
+the authorizer via setAuthorizer([$auth, 'authorize']). Inside the callback,
+setAuthorizer(null) calls zend_fcc_dtor → zend_object_release →
+zend_objects_store_del → efree(ptr) at zend_objects_API.c:200, freeing the
+Auth object while the callback is still executing. Subsequent access to
+$this->state reads zobj->ce at offset 16 (ZEND_FETCH_OBJ_R at
+zend_vm_execute.h:34638), triggering a heap-use-after-free.
+
+Allocation Layout
+-----------------
+Auth has 1 declared property (public string $state), so:
+  emalloc(sizeof(zend_object) + zend_object_properties_size(Auth))
+  = emalloc(56 + 0) = 56 bytes → Zend MM bin #6 (56 bytes)
+
+zend_object layout (aarch64, 64-bit):
+  offset  0: gc (zend_refcounted_h, 8 bytes)
+  offset  8: handle (uint32_t, 4 bytes) + padding (4 bytes)
+  offset 16: ce (zend_class_entry*, 8 bytes)  ← ACCESS OFFSET
+  offset 24: handlers (const zend_object_handlers*, 8 bytes)
+  offset 32: properties (HashTable*, 8 bytes)
+  offset 40: properties_table[0] (zval, 16 bytes)
+  Total: 56 bytes
+
+UAF Verification
+----------------
+Oracle GDB phase confirms the stale pointer IS reached:
+  "stale pointer reached at use_site (1 time(s)), but memory[P+16:+8]
+   never matched CANARY"
+
+Heap reclaim also works — sprayed Fake objects (also bin-56, 1 declared
+property) successfully reclaim the freed Auth slot. The ce field at offset 16
+contains Fake's class entry pointer, not the oracle's random canary.
+
+Why the Oracle Cannot Prove Reclaim
+------------------------------------
+The oracle requires 8 arbitrary canary bytes at P+16 (access_offset=16,
+access_size=8). Offset 16 in a bin-56 allocation is ALWAYS a structurally
+uncontrollable header/metadata field:
+
+  1. zend_string (len 25-31, total 50-56 bytes):
+     offset 16 = len field (size_t) — always the string length (25-31 as
+     little-endian uint64). Cannot be set to arbitrary 8-byte values.
+
+  2. zend_object (1 declared property, 56 bytes):
+     offset 16 = ce (class entry pointer) — always a valid zend_class_entry*
+     address determined by the runtime. Not controllable to arbitrary values.
+
+  3. zend_array/HashTable (56 bytes):
+     offset 16 = arData/arPacked pointer — determined by Zend MM allocation.
+     Not controllable to arbitrary values.
+
+For zend_string, the user-controllable content (val[]) starts at offset 24.
+The canary at offset 16 falls 8 bytes BEFORE the controllable region. No
+amount of string manipulation can place arbitrary data in the len field.
+
+For zend_object, the ce pointer at offset 16 is set by _object_and_properties_init
+to the class's zend_class_entry address. Creating objects of different classes
+only changes ce to a different (but still valid) class entry pointer.
+
+Comparison with Bug 22678 (bin-56, PROVEN)
+-------------------------------------------
+Bug 22678 also frees a bin-56 object at the same free_site (zend_objects_API.c:200),
+but its access_offset is 40 — which falls within properties_table[0]. Property
+values ARE controllable: setting $f->pad = $canary_int places the canary as an
+IS_LONG zval value at offset 40. This is why 22678 succeeds and 22122 cannot.
+
+Conclusion
+----------
+The UAF at zend_vm_execute.h:34638 is real (ASAN-confirmed, trigger_rate=1.0).
+Heap reclaim of the freed bin-56 slot is achievable with same-sized objects.
+However, the reclaim oracle cannot verify this primitive because offset 16
+(the ce field) cannot be set to an arbitrary random canary value through any
+standard PHP allocation mechanism. This is a structural limitation of the
+oracle's canary placement requirement, not a missing exploit technique.

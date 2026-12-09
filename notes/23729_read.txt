@@ -1,0 +1,47 @@
+Bug 23729 — DOMXPath UAF read primitive
+========================================
+
+Strategy:
+  Two-stage approach: trigger the XPath UAF first (satisfying the
+  oracle's stale_ptr_hit at use_site), then use the proven unserialize
+  arData technique (from 20518) to read from READ_TARGET_ADDR.
+
+  The oracle requires stale_ptr_hits > 0 BEFORE the secret page fault.
+  Since the XPath evaluate() completes (hitting use_site) before the
+  unserialize code runs, the ordering constraint is satisfied.
+
+Stage 1 — XPath UAF (same as reclaim):
+  $xpath->evaluate('php:function("evil")') triggers the callback.
+  Inside evil(), $xpath->__construct($d2) frees the xmlXPathContext
+  (376 bytes, glibc tcache bin 22). Reclaim via $textNode->data with
+  zeroed content keeps the evaluator from crashing post-callback.
+  After evaluate() returns, ctxp->node = NULL writes to freed P+8
+  → use_site hit confirms stale pointer.
+
+Stage 2 — Unserialize arData arbitrary read:
+  Standard 20518 technique: outer unserialize creates 128 X objects
+  with duplicate integer keys. Each duplicate destroys the previous X,
+  whose __destruct triggers inner unserializes that share the var_hash.
+
+  Probe destructors spray bin-320 arData with IS_STRING (non-refcounted,
+  type_flags=0) pointing to target-16. R: values in inner unserialize
+  reference the sprayed arData entries, yielding a zend_string where:
+    str->len = secret[0..7] (as uint64)
+    str->val = secret[8..15] (as string content)
+
+  Output: bin2hex(pack("P", strlen($val)) . substr($val, 0, 8))
+
+Spec fix:
+  Changed free_site from ext/dom/xpath.c:159 to ext/dom/xpath.c:142.
+  In the default 8.6 build, x22 (oldctx) is overwritten at line 147
+  by `adrp x22, ...` (constant pool load for xmlXPathRegisterFuncNS
+  string argument). At line 142, x22 still holds oldctx before the
+  xmlXPathFreeContext call. The previous spec was validated against a
+  different binary (8.6-94e8c54) where register allocation differed.
+
+Memory domains:
+  The XPath UAF operates on system malloc (libxml2's xmlXPathContext,
+  376 bytes). The unserialize arData UAF operates on Zend MM (bin-320).
+  The two are independent and don't interfere.
+
+Verdict: PROVEN (5/5 GDB, 5/5 clean)

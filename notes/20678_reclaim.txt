@@ -1,0 +1,89 @@
+Bug 20678 — Reclaim Primitive Analysis
+=======================================
+
+VERDICT: NOT PROVEN (structural limitation, not a missing exploit technique)
+
+Root Cause
+----------
+GlobIterator allocates a 224-byte php_stream (bin-224 via emalloc(208)).
+fclose() on the stream resource frees the stream at streams.c:530.
+During shutdown, spl_filesystem_object_destroy_object calls php_stream_close
+on the GlobIterator's dangling u.dir.dirp pointer, re-entering _php_stream_free.
+The UAF access is at streams.c:386: context = PHP_STREAM_CONTEXT(stream),
+which reads stream->ctx at offset 144 (access_size=8). ASAN confirms this.
+
+Why the Oracle Cannot Prove Reclaim
+------------------------------------
+The oracle requires:
+  1. Canary bytes at P + 144 (the access_offset)
+  2. Clean exit 0 with no crash
+
+These two requirements conflict due to a compiler optimization in the
+release binary. The compiled aarch64 code at _php_stream_free:
+
+    +224: ldr x24, [x19, #144]   ; load ctx = stream->ctx (canary)
+    +228: cbz x24, +236          ; if NULL, skip dereference
+    +232: ldr x24, [x24, #24]   ; load ctx->res  ← CRASH
+
+The compiler hoists the ctx->res load (from line 533: zend_list_delete(context->res))
+to immediately after loading ctx, BEFORE the in_free check at +104. This means:
+
+  - If canary is at offset 144 → ctx = canary (non-NULL random value)
+    → code dereferences canary as a pointer at +232 → SIGSEGV
+  - If ctx = NULL (original value) → cbz skips deref → no crash
+    → but oracle check fails (memory at P+144 is 0, not canary)
+
+The in_free early-return path (+104 → +120 → +440) is only reachable
+AFTER the ctx load/deref block (+224-+232). Setting in_free=2 at offset 96
+would cause early return, but the crash at +232 happens first.
+
+Struct Layout (confirmed via offsetof)
+--------------------------------------
+  ops:              0    (8B pointer)
+  abstract:         8    (8B pointer)
+  readfilters:     16    (24B)
+  writefilters:    40    (24B)
+  wrapper:         64    (8B pointer)
+  wrapperthis:     72    (8B pointer)
+  wrapperdata:     80    (16B zval)
+  bitfield:        96    (2B: is_persistent:1, in_free:2, ...)
+  mode:            98    (16B char[])
+  flags:          116    (4B uint32)
+  res:            120    (8B pointer)
+  stdiocast:      128    (8B pointer)
+  orig_path:      136    (8B pointer)
+  ctx:            144    (8B pointer)  ← access_offset
+  sizeof(php_stream) = 208, allocated as bin-224
+
+Why the Original PoC Doesn't Crash in Release
+----------------------------------------------
+The original GlobIterator's stream has ctx = NULL (no stream context).
+After fclose() frees the stream, Zend MM puts the slot on the free list
+but only touches offset 0 (free-list next pointer). Offset 144 retains
+its original value of 0. During shutdown, the destructor calls _php_stream_free
+on the freed memory; ctx is still 0 → cbz skips the dereference → function
+processes without crashing (freed memory otherwise has benign values).
+
+Spray Verification
+------------------
+The spray DOES reclaim the freed slot. GDB confirms the canary at P+144:
+
+  0x...e330: 0x04030201efbeadde  (canary "deadbeef01020304" in LE)
+
+But the program crashes at +232 (ldr x24, [x24, #24]) because the canary
+value 0x04030201efbeadde is not a valid memory address.
+
+Conclusion
+----------
+The UAF at streams.c:386 is real (ASAN-confirmed, trigger_rate=1.0).
+Heap reclamation of the freed bin-224 slot is achievable.
+However, the reclaim oracle cannot verify this primitive because the
+access_offset field (ctx at +144) is a pointer that the optimized release
+binary immediately dereferences. A random canary value at this offset
+is treated as an invalid pointer, causing SIGSEGV before the function
+can return cleanly.
+
+This is a structural limitation of the oracle + release binary combination,
+not a missing exploit technique. The primitive would be provable with
+-O0 compilation (where ctx is loaded but not hoisted) or if the oracle
+supported --allow-crash.

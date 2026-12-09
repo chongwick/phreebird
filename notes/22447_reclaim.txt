@@ -1,0 +1,43 @@
+Bug 22447 — DOM setAttributeNode xmlAttr UAF — Reclaim PROVEN
+
+Root cause:
+  Dom\Element::setAttributeNode dispatches to setAttributeNodeNS (element.c).
+  A sequence of 4 setAttributeNode calls on the same container creates a state
+  where xmlAddChild (element.c:742) finds a conflicting attribute by name and
+  frees it via xmlFreeProp, while the PHP wrapper still holds a dangling pointer.
+
+  Call 1: setAttributeNode($attr1)        → links attr1 (name="my-attribute", no NS)
+  Call 2: setAttributeNode($attr4)        → links attr4 (name="my-attribute", NS="urn:a")
+  Call 3: setAttributeNode($attr2)        → existattrp=attr1 (xmlHasProp by name),
+                                            unlinks attr1, xmlAddChild links attr2
+                                            (no conflict: attr4 has different NS)
+  Call 4: setAttributeNode($attr1)        → existattrp=attr4, unlinks attr4,
+                                            xmlAddChild finds attr2 as name conflict,
+                                            calls xmlFreeProp(attr2) → 96 bytes freed.
+                                            PHP's $attr2 wrapper now dangles.
+
+  During shutdown, $attr2's dom_objects_free_storage reads node->type at offset 8
+  of the freed 96-byte xmlAttr.
+
+Freed allocation:
+  xmlAttr = 96 bytes → Zend MM bin #9 (81–96 bytes).
+  access_offset=8 (xmlAttr.type), access_size=4.
+
+Spec adjustments:
+  - free_site: "xmlFreeProp" (libxml2 function, not element.c:742 which is the
+    PHP-level callsite — the actual free is inside xmlAddChild → xmlFreeProp)
+  - free_ptr: "(void *)$x0" (aarch64 first arg register at xmlFreeProp entry)
+  - use_ptr: "(void *)**(void ***)($x19 - 24)" (release build optimizes out
+    local variables; x19=object, intern=object-24, ptr=intern->ptr, node=ptr->node;
+    x0 is overwritten by `ldr w0, [x0, #8]` at the breakpoint instruction)
+
+Reclaim strategy:
+  Dom\HTMLDocument::createTextNode with 95-byte content → xmlStrndup allocates
+  strlen+1 = 96 bytes of fully controlled content (length-aware, handles null bytes).
+  Content[8..11] = RECLAIM_CANARY. All other bytes set to 0x01 (non-null) to
+  prevent truncation and ensure xmlAttr.parent (offset 40) appears non-NULL,
+  which steers php_libxml_node_decrement_resource away from xmlFreeNode.
+
+  4000 text nodes sprayed for reliable reclamation. register_shutdown_function
+  with exit(0) prevents double-free during shutdown cleanup (the reclaimed memory
+  would otherwise be freed by both the attr destructor and text node destructor).

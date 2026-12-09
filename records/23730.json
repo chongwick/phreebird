@@ -4,6 +4,22 @@
   "env_vars": {},
   "id": "23730",
   "php_version": "8.6.0",
+  "reclamation": {
+    "clean_runs": 1,
+    "oracle": "gdb_canary",
+    "phases": {
+      "clean_run": {
+        "detail": "1/1 clean runs exited 0 without crash",
+        "pass": true
+      },
+      "gdb_canary": {
+        "detail": "run 1/1: use_site (main/spprintf.c:527) hit 290 time(s) but dereferenced pointer was never in freed_ptrs (eval_errors=[\"use_site eval('(void *)s'): value has been optimized out\", \"use_site eval('(void *)s'): value has been optimized out\", \"use_site eval('(void *)s'): value has been optimized out\", \"use_site eval('(void *)s'): value has been optimized out\", \"use_site eval('(void *)s'): value has been optimized out\", \"use_site eval('(void *)s'): value has been optimized out\", \"use_site eval('(void *)s'): value has been optimized out\", \"use_site eval('(void *)s'): value has been optimized out\", \"use_site eval('(void *)s'): value has been optimized out\", \"use_site eval('(void *)s'): value has been optimized out\"])",
+        "pass": false
+      }
+    },
+    "proven": false,
+    "runs": 1
+  },
   "reproduction": {
     "asan": {
       "cli_args": [],

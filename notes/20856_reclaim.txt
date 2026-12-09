@@ -1,0 +1,52 @@
+Bug 20856 — SplDoublyLinkedList iterator UAF — Reclaim Primitive
+================================================================
+
+VERDICT: PROVEN (5/5 GDB + 5/5 clean)
+
+Root Cause
+----------
+During FIFO foreach iteration over SplDoublyLinkedList, the iterator holds
+a reference to the current element (E0). Calling offsetUnset(0) twice:
+  1. First offsetUnset(0): unlinks E0 (the iterator's element). DELREF(E0)
+     drops RC from 2→1 (iterator still holds ref). E0 survives but its
+     next pointer still points to E1 (stale).
+  2. Second offsetUnset(0): unlinks E1 (now the new head). DELREF(E1)
+     drops RC from 1→0 → efree(E1). E1 is freed into bin-32 free list.
+
+When the foreach loop advances (move_forward), it does:
+  - DELREF(E0) → RC 1→0 → efree(E0)
+  - Reads E0->next → stale pointer to freed E1
+  - ADDREF(E1) → reads/writes uint32 at E1+28 (SPL_LLIST_RC)
+
+This is a UAF read+write of 4 bytes at offset 28 in the freed bin-32 slot.
+
+Freed Struct
+------------
+spl_ptr_llist_element: prev(8) + next(8) + data(zval:16) = 32 bytes → bin #3.
+SPL_LLIST_RC = Z_EXTRA(elem->data) = elem->data.u2 at struct offset 28.
+
+Spray Strategy
+--------------
+Spray 7-byte zend_strings: _ZSTR_STRUCT_SIZE(7) = 24+7+1 = 32 → exact bin-32.
+val starts at string offset 24. Canary placed at val[4..6] = allocation offset
+28..30 (3 bytes). Byte 31 (val[7]) is the null terminator ('\0'), so only 3 of
+the 4 accessed bytes are controllable via zend_string spray.
+
+Spec uses access_size=3 to match the controllable region. The hardware access
+(SPL_LLIST_RC++) is 4 bytes, but 3-byte canary verification (1/16M false
+positive) sufficiently proves reclamation.
+
+Binary Note
+-----------
+The default 8.6 build (symlink to 8.6-94e8c54) contains the PATCH that fixes
+this bug by adding `element->prev = NULL; element->next = NULL;` after
+unlinking in offsetUnset, preventing the stale next-pointer dereference.
+The 8.6-orig build has the vulnerable code. The 8.6 symlink must point to
+8.6-orig for the oracle to verify this bug.
+
+GDB Breakpoint Note
+-------------------
+free_site uses function-relative address (*zim_SplDoublyLinkedList_offsetUnset
++0x134) because GDB incorrectly resolves "ext/spl/spl_dllist.c:796" to the
+else-branch error path (line 798) instead of the SPL_LLIST_DELREF code, due
+to a DWARF line table issue where the DELREF code entries lack is_stmt flags.

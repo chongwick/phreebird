@@ -1,0 +1,45 @@
+Bug 22678 — Reclaim Primitive: PROVEN
+
+Summary:
+  array_multisort with SORT_STRING triggers __zval_get_string_func on each
+  element. Evil#0's __toString frees all other Evil objects (bin-56) by
+  replacing array elements in-place. Fake objects (same bin-56) reclaim the
+  freed slots with a canary at offset 40 (properties_table[0]). The sort
+  continues comparing stale IS_OBJECT zvals that now point to Fake objects.
+
+UAF mechanism:
+  array_multisort converts $a (10 Evil objects) to a hash table, creates
+  indirect Bucket* copies, then sorts via zend_sort (siz=8, Bucket** pointers).
+  The comparison function calls string_compare_function → __zval_get_string_func
+  → case IS_OBJECT → handlers->cast_object → __toString.
+
+  Evil#0's __toString replaces each element: $GLOBALS['a'][$k] = null. This
+  triggers zval_ptr_dtor on each Evil, freeing Evil#1-9. The indirect copies
+  still hold stale IS_OBJECT zvals pointing to the freed addresses.
+
+  Subsequent comparisons dereference the stale IS_OBJECT → reach the freed
+  Evil memory → access handlers (offset 24) → call cast_object → __toString.
+
+Why in-place replacement (not $GLOBALS['a'] = []):
+  array_multisort's restructuring phase re-evaluates Z_ARRVAL_P(arrays[i])
+  after the sort. If the array was destroyed and replaced with [], the
+  restructuring writes to the immutable empty array → crash. In-place
+  replacement preserves the HT with capacity for 10 Buckets.
+
+Spray strategy:
+  - Fake class: 1 declared property ($pad) → sizeof = 56 bytes → same bin-56
+  - Fake has valid handlers at offset 24 (Fake class handlers pointer)
+  - Canary stored as $pad (IS_LONG) at offset 40 = properties_table[0]
+  - Pre-allocate self::$spray via array_fill BEFORE freeing to prevent COW
+    HT allocation from consuming a freed Evil slot
+  - $GLOBALS['_keepalive'] = $this keeps Evil#0 alive (refcount > 0) so the
+    sort's later access to Evil#0 doesn't touch freed memory
+
+Spec adjustments:
+  - free_site: Zend/zend_objects_API.c:200 (efree(ptr) in zend_objects_store_del;
+    line 197 resolves to the closing brace where ptr is uninitialized)
+  - access_offset: 40 (not 24; offset 24 = handlers is dereferenced as a
+    function pointer table, so placing canary there causes SIGSEGV)
+  - use_ptr: *(void **)op (op is a zval*; the object pointer is op->value)
+
+Oracle result: 5/5 GDB PASS (17 reclaimed hits each), 5/5 clean PASS.

@@ -1,0 +1,80 @@
+Bug 20856 — SplDoublyLinkedList iterator UAF — Read Primitive
+=============================================================
+
+VERDICT: INFEASIBLE
+
+Root Cause (recap)
+------------------
+During FIFO foreach iteration over SplDoublyLinkedList, calling offsetUnset(0)
+twice frees E1 (bin-32, spl_ptr_llist_element). When move_forward runs, it
+reads E0->next (stale pointer to freed E1) and does SPL_LLIST_CHECK_ADDREF on
+E1, then the iterator yields element->data (the zval at E1+16) as the foreach
+variable.
+
+Why Read Primitive Is Infeasible
+--------------------------------
+The standard read pattern requires spraying a fake IS_STRING zval with
+pointer = READ_TARGET_ADDR - 16 into the freed allocation, so that:
+  str->len = target[0..7]  (first 8 secret bytes, as uint64 length)
+  str->val = target[8..15] (last 8 secret bytes, as content)
+
+This requires placing an arbitrary 8-byte pointer at offset 16 of the bin-32
+allocation (the zval value field) with type IS_STRING (6) at offset 24.
+
+No bin-32 PHP allocation satisfies both constraints:
+
+1. zend_string spray (7-byte strings, _ZSTR_STRUCT_SIZE(7) = 32):
+   - Offset 16-23 = len field, always equals string length (7)
+   - Offset 24 = val[0] (controllable as type byte)
+   - Problem: len cannot be set to an arbitrary pointer value.
+     Creating a string of length equal to a memory address (~0x7f...)
+     would require ~127 TB, which is impossible.
+
+2. spl_ptr_llist_element spray (SplDoublyLinkedList::push):
+   - Offset 16-23 = data.value (can hold integer = target-16 via IS_LONG)
+   - Offset 24 = data.u1.v.type = IS_LONG (4), not IS_STRING (6)
+   - Problem: type byte is set by PHP to match the pushed value.
+     Pushing an integer gives IS_LONG; pushing a string gives IS_STRING
+     but the pointer goes to a PHP-heap string, not to the target address.
+
+3. The ADDREF at offset 28 modifies u2 (Z_EXTRA), not the type byte at
+   offset 24, so it cannot convert IS_LONG to IS_STRING.
+
+Alternative Approaches Considered (all infeasible)
+--------------------------------------------------
+- Two-stage spray (first IS_LONG for pointer, then overwrite type byte):
+  Second spray overwrites all 32 bytes, losing the pointer at offset 16.
+
+- Hash-field chaining (use zend_string hash at offset 8 as next pointer):
+  Hash is content-dependent (DJBX33A). Finding a 7-byte preimage for a
+  specific 64-bit target address is computationally infeasible in PHP.
+
+- Destructor-based spray (use __destruct during E0's DELREF):
+  The destructor can spray bin-32 to reclaim E1, but the fundamental
+  offset-16 pointer constraint remains unsolved.
+
+- Combining with unserialize R: values:
+  R: creates zend_reference (40 bytes, not bin-32) and operates on
+  bin-320 arData. It cannot reclaim a bin-32 slot, and there is no
+  natural interleaving of unserialize R: processing with the
+  SplDoublyLinkedList iterator UAF.
+
+- Pointing iterator to target page directly:
+  Setting element = target-N causes reads at target-N+16 (data) and
+  target-N+28 (ADDREF). No alignment puts the full 16-byte secret
+  into a usable zval. ADDREF writes to the page, which crashes in
+  Phase 2 (PROT_READ only).
+
+Conclusion
+----------
+The bin-32 size constraint is too restrictive: it offers only zend_string
+(where the len field at offset 16 is fixed) and spl_ptr_llist_element
+(where the type byte at offset 24 tracks the value type). Without a way
+to independently control both the 8-byte pointer at offset 16 and the
+type byte at offset 24, there is no mechanism to construct a fake
+IS_STRING zval pointing to READ_TARGET_ADDR - 16.
+
+The reclaim primitive (proven) demonstrates control over bin-32 content
+at offset 28 (3 bytes via string spray). The write primitive would face
+the same bin-32 constraint. The UAF provides a useful increment-at-offset-28
+gadget but not an arbitrary-read-what-where primitive.

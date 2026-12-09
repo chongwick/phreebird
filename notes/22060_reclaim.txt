@@ -1,0 +1,55 @@
+Bug 22060 — Reclaim Primitive Analysis
+=======================================
+
+Root cause: spl_autoload_unregister() inside the autoload callback frees
+the Loader object (56 bytes, bin-56) while $this still references it.
+The subsequent echo $this->data triggers ZEND_FETCH_OBJ_R_SPEC_UNUSED_CONST
+which reads zobj->ce at offset 16 — the UAF access.
+
+Verdict: INFEASIBLE
+
+Reason: The access_offset (16) coincides with the zend_object.ce field —
+a class entry pointer that PHP always dereferences after reading.
+
+The FETCH_OBJ_R handler's control flow:
+  1. Reads zobj->ce and compares it with the runtime cache (oracle captures
+     the canary here at the GDB breakpoint).
+  2. If ce != cached_ce (which it always is since the canary is random bytes),
+     the slow path executes:
+       retval = zobj->handlers->read_property(zobj, name, ...)
+     This dereferences handlers (offset 24), and inside
+     zend_std_read_property, dereferences zobj->ce (offset 16) again via
+     zend_get_property_offset(zobj->ce, name, ...).
+  3. Since the canary at offset 16 is not a valid pointer, dereferencing it
+     causes SIGSEGV.
+
+The only crash-free path is the fast path, which requires zobj->ce to match
+the cached class entry pointer. With a random canary, this never matches.
+
+Mitigations explored:
+  - pcntl_signal(SIGSEGV, handler): GDB intercepts the signal before the
+    PHP signal handler can catch it. Oracle reports "inferior crashed with
+    signal SIGSEGV".
+  - Spraying valid handlers address at offset 24: Binary is PIE with ASLR
+    (randomize_va_space=2), so std_object_handlers address is unpredictable.
+    Even with valid handlers, zend_std_read_property still dereferences ce.
+  - Warming the runtime cache: Cache stores Loader CE, not the canary.
+    canary != Loader CE → slow path → crash.
+  - register_shutdown_function(exit(0)): SIGSEGV kills the process during
+    normal execution, not during shutdown. Shutdown function never runs.
+  - pcntl_fork: GDB follows the parent (default). Child's use_site is
+    invisible to the oracle. Parent crash is still detected.
+  - Extending internal class (non-zero handlers->offset): Changes the
+    allocation layout so free_ptr != use_ptr. Oracle's pointer matching
+    fails.
+
+The reclaim oracle requires exit 0 with no crash and has no --allow-crash
+option. Since ANY canary value at offset 16 (ce) causes SIGSEGV when the
+FETCH_OBJ_R slow path runs, this primitive is unfeasible.
+
+Spray approach used (for reference):
+  - DOM createCDATASection with 55-byte content → xmlStrndup allocates 56
+    bytes through emalloc (libxml uses PHP's allocator) → bin-56 exact match.
+  - Binary-safe: xmlStrndup(content, len) uses explicit length, not strlen.
+  - Canary placed at content bytes 16-23.
+  - 4000 spray iterations to maximize reclamation probability.

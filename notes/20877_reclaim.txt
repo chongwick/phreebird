@@ -1,0 +1,105 @@
+Bug 20877 — Reclaim Primitive Analysis
+=======================================
+
+VERDICT: NOT PROVEN
+
+Root cause: UAF on a zend_reference (32 bytes, Zend MM bin #3) via lazy
+proxy object recursive __get with reference binding.
+
+  free_site: zend_reference_destroy (Zend/zend_variables.c:74, efree_size)
+  use_site:  gc_check_possible_root → i_zval_ptr_dtor → i_free_compiled_variables
+             (Zend/zend_execute.c:4277, inlined into execute_ex)
+  access:    offset 4 (gc.type_info), 4 bytes, canary_encoding=hex
+
+Trigger mechanism:
+  ReflectionClass::newLazyProxy creates a proxy object whose __get is
+  invoked recursively. Each __get frame binds $r to $this->b via ASSIGN_REF,
+  creating a zend_reference. During CV cleanup of a deeper frame, the
+  reference is freed (refcount → 0). In the outer frame, the stale CV
+  holding the reference is processed by i_zval_ptr_dtor → gc_check_possible_root,
+  which reads gc.type_info at offset 4 of the freed allocation.
+
+Blocking issue #1 — SplFixedArray(2) spray incompatible with zend_reference layout:
+
+  The freed allocation is bin #3 (32 bytes). The only PHP-available allocation
+  type that permits arbitrary bytes at offset 4 of a 32-byte slot is
+  SplFixedArray(2), whose internal buffer is a raw emalloc(32) holding two
+  zvals. The canary is placed at bytes 4-7 via:
+
+    $packed = "\x02\x00\x00\x00" . $canary;
+    $spray_val = unpack("q", $packed)[1];
+    $sfa = new SplFixedArray(2);
+    $sfa[0] = $spray_val;
+
+  Buffer layout (SplFixedArray(2), two zvals × 16 bytes):
+    Bytes  0-7:  zval[0].value  = spray_val (canary at 4-7)  ✓
+    Bytes  8-11: zval[0].u1     = IS_LONG (0x04)
+    Bytes 12-15: zval[0].u2     = 0
+    Bytes 16-23: zval[1].value  = 0
+    Bytes 24-27: zval[1].u1     = IS_NULL (0x01)              ✗
+    Bytes 28-31: zval[1].u2     = 0
+
+  When this buffer is interpreted as a zend_reference:
+    offset 24-31 → sources (zend_property_info_source_list)
+    sources.ptr  = 0x0000000000000001
+
+  ZEND_PROPERTY_INFO_SOURCE_IS_LIST(1) → true (low bit set)
+  ZEND_PROPERTY_INFO_SOURCE_TO_LIST(1) → (void*)0 (NULL)
+  Accessing list->num_sources dereferences NULL → SIGSEGV
+
+  This crash occurs in zend_verify_ref_assignable_zval (zend_execute.c:3972),
+  called from ZEND_ASSIGN_SPEC_VAR_CV during the __get method body, BEFORE
+  the CV cleanup where the oracle checks the canary.
+
+  Setting $sfa[1] to any PHP value (integer, null, false, true, string, array)
+  always produces a non-zero type byte at offset 24. PHP does not expose
+  IS_UNDEF (type=0) to userland. SplFixedArray's offsetUnset() sets IS_NULL,
+  not IS_UNDEF. No gc-managed allocation type (zend_string, zend_reference)
+  allows arbitrary bytes at offset 4 (gc.type_info is engine-controlled).
+
+  Alternative 32-byte allocations considered:
+    - 7-byte zend_string (32B total): offset 24 = val[0] = 0 ✓, but
+      offset 4 = IS_STRING_EX = 0x0106, not the canary ✗
+    - zend_reference via =& : offset 24-31 = sources = NULL ✓, but
+      offset 4 = IS_REFERENCE_EX = 0x030A, not the canary ✗
+    - zend_resource: potentially 32B, but ptr (offset 24) set by C code,
+      not controllable from PHP ✗
+
+  No standard PHP operation produces a 32-byte allocation with both
+  arbitrary bytes at offset 4 AND zero bytes at offset 24.
+
+Blocking issue #2 — GDB breakpoint at inlined use_site:
+
+  The use_site (zend_execute.c:4277, within i_free_compiled_variables) is
+  declared zend_always_inline and fully inlined into execute_ex and
+  zend_leave_helper_SPEC in the release binary. GDB reports "contains no
+  code" for lines 4270-4285, so the oracle's breakpoint never fires.
+
+  The __get method has ZEND_CALL_HAS_SYMBOL_TABLE (from "global $obj"),
+  so it takes the else-if path in zend_leave_helper_SPEC (+300), which
+  contains a second inlined copy of the CV cleanup loop.
+
+  The UAF read (ldr w1, [x0, #4]) maps to Zend/zend_gc.h:96 within
+  zend_leave_helper_SPEC, but this line appears at 33+ locations across
+  the binary (every inlined gc_check_possible_root). Using it as a
+  use_site would create excessive breakpoints. Additionally, the variable
+  "cv" from i_free_compiled_variables may not be resolvable by GDB within
+  the inlined scope.
+
+  Verified across all available builds (8.6, 8.6-94c8e01, 8.6-94e8c54,
+  8.6-orig): zend_execute.c:4277 has no code in any release binary.
+
+Conclusion:
+
+  The reclaim primitive is structurally plausible — the freed bin #3 slot
+  CAN be reclaimed by SplFixedArray(2) buffers via __destruct spraying
+  during CV cleanup — but it cannot be PROVEN with the oracle because:
+
+  (a) The spray data at offset 24 is incompatible with the zend_reference
+      sources field, causing a SIGSEGV before the oracle's canary check.
+  (b) The GDB breakpoint at the use_site cannot fire in the release binary.
+
+  Both issues are fundamental to the release binary and PHP's memory model.
+  Resolving (a) would require either FFI (disabled) or a PHP internals
+  change. Resolving (b) would require a debug build or oracle enhancement
+  to support address-based breakpoints.

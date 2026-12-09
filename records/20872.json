@@ -4,6 +4,22 @@
   "env_vars": {},
   "id": "20872",
   "php_version": "8.6.0-dev",
+  "reclamation": {
+    "clean_runs": 1,
+    "oracle": "gdb_canary",
+    "phases": {
+      "clean_run": {
+        "detail": "clean run 1/1 failed (rc=139, crashed=True)\n",
+        "pass": false
+      },
+      "gdb_canary": {
+        "detail": "run 1/1: inferior crashed with signal SIGSEGV",
+        "pass": false
+      }
+    },
+    "proven": false,
+    "runs": 1
+  },
   "reproduction": {
     "asan": {
       "cli_args": [],
@@ -151,5 +167,6 @@
       "timed_out": false
     }
   },
+  "required_build": "8.6-orig",
   "testcase_path": "records/testcases/20872.php"
 }

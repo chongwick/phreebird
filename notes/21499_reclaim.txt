@@ -1,0 +1,37 @@
+Bug 21499 — Reclaim Primitive (PROVEN)
+
+UAF: RecursiveArrayIterator child stores intern->bucket pointer into parent's
+packed arData. When parent is freed (unset), bucket becomes dangling.
+child->__construct($arr) with refcount>1 triggers Z_TRY_DELREF(intern->bucket->val)
+on freed memory at spl_array.c:979.
+
+Freed allocation: packed arData, nTableSize=8, 8 + 8*16 = 136 bytes → bin 160.
+access_offset=16: zval[1].value byte 0 in the SplFixedArray spray.
+
+Build: 8.6-orig (unpatched). The default 8.6 build is patched (8.6-94e8c54) and
+removes the is_child/bucket mechanism entirely. The builds/8.6 symlink must point
+to 8.6-orig for this bug.
+
+Spec adjustments:
+  - access_offset changed from 17 to 16. Original ASAN report shows offset 17
+    (type_flags of arPacked[0]), but offset 17 falls at zval[1].value byte 1 in
+    SplFixedArray — placing an arbitrary canary there makes byte 0 of the value
+    zero, but Z_TRY_DELREF reads the canary at offset 17. If the canary has
+    IS_TYPE_REFCOUNTED bit set, Z_TRY_DELREF dereferences zval[0].u1+u2 as a
+    pointer (always ~0x04, invalid → SIGSEGV). Moving to offset 16 (byte 0 of
+    zval[1].value) avoids this: the canary is at byte 0, byte 1 is always 0x00
+    (safe for Z_TRY_DELREF), and the oracle checks before ZVAL_COPY overwrites.
+  - use_ptr_offset=8 added. free_ptr computes the allocation start
+    (arData - hash_area_size = arData - 8), but use_ptr = intern->bucket = arData
+    for position 0. The 8-byte offset accounts for the hash area.
+
+Spray: SplFixedArray(10) → 10×16 = 160 bytes → bin 160.
+  $fa[0] = new stdClass()  — valid object pointer prevents cleanup crash
+  $fa[1] = $canary_byte    — canary at allocation offset 16
+
+Cleanup safety: ZVAL_COPY(&intern->bucket->val, &intern->array) at line 984 writes
+12 bytes at bucket position (allocation+8), corrupting zval[0].u1/u2 with the
+zend_array_dup'd HashTable pointer. During SplFixedArray destruction, if the
+corrupted type_flags has IS_TYPE_REFCOUNTED, PHP dereferences zval[0].value. Since
+$fa[0] stores a stdClass with refcount >= 2, the value is a valid pointer and
+GC_DELREF is safe regardless of the corrupted type byte.

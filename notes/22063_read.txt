@@ -1,0 +1,72 @@
+Bug 22063 — Read Primitive: NOT ACHIEVABLE
+
+== Summary ==
+The read primitive cannot be constructed for this bug. The use site
+(convert_to_null at Zend/zend_operators.c:679) is a blind destructor that
+reads the stale type byte and calls zval_ptr_dtor without returning any data
+to PHP code. There is no mechanism to expose the reclaimed memory content as
+a PHP-visible value.
+
+== Analysis ==
+
+Use site flow (user_filters.c:200-201):
+  After the filter callback returns, C code executes:
+    if (stream_prop) {
+        convert_to_null(stream_prop);
+    }
+  where stream_prop = &object->properties_table[2] (offset 72, stale pointer).
+
+  convert_to_null(op):
+    1. Reads Z_TYPE_P(op) at offset 80 (1-byte stale read)
+    2. Calls zval_ptr_dtor(op) (destroys value, may follow pointers)
+    3. ZVAL_NULL(op) (overwrites with null)
+
+  No data flows back to PHP from this operation.
+
+Why each approach fails:
+
+1. Non-refcounted IS_STRING (type_flags=0):
+   zval_ptr_dtor is a no-op for non-refcounted types. No access to the
+   target page at all. secret_page_faults = 0 → oracle fails.
+
+2. Refcounted IS_STRING (type_flags=1, str=target-16):
+   GC_DELREF reads AND writes to str->gc.refcount at target-16. In GDB
+   phase (PROT_NONE), the read faults (page fault recorded), GDB maps the
+   page, then the write (decrement) may fault again if mapped PROT_READ only.
+   In clean phase (PROT_READ via LD_PRELOAD), the write to the read-only
+   page always faults → crash. Either way, no data reaches stdout.
+
+3. Accessing $this->stream inside callback after free:
+   After stream_filter_remove frees the object, $this is dangling. PHP
+   property access via $this->stream requires dereferencing object->ce
+   (class entry pointer at offset 16). After string spray, offset 16 is
+   garbage → SIGSEGV on property lookup.
+
+4. Object spray to preserve valid ce:
+   Spraying with objects of a compatible class (same property layout) makes
+   $this->stream accessible. But the returned value is whatever we set on
+   the spray object — a real PHP value, not a fake zend_string pointer.
+   PHP has no way to construct a zend_string* pointing to target-16.
+
+5. No alternate read channel:
+   - FFI is disabled (ffi.enable=false)
+   - No pointer arithmetic in PHP userspace
+   - No other code path in userfilter_filter exposes stale data
+   - The filter struct is also freed but has no PHP-visible references
+   - args[0..3] and retval are stack-local and unaffected by the UAF
+
+== Comparison with 20518 (successful read) ==
+The 20518 read works because unserialize's R: back-reference mechanism
+returns a dangling reference to freed arData as a PHP variable. The script
+can then call strlen() and substr() on the fake IS_STRING zval, which
+follows the pointer to the target page (read-only operations that work
+on PROT_READ pages). Bug 22063 has no equivalent mechanism to expose
+the reclaimed data as a PHP value.
+
+== Conclusion ==
+The convert_to_null use site is fundamentally "write-only" from an
+attacker's perspective: it reads the type byte (enabling reclaim detection)
+and destructs the value (enabling limited page-fault triggering), but
+never returns data to PHP code. Without a PHP-visible reference to the
+reclaimed memory, the script cannot read from an arbitrary address and
+output the secret to stdout, which the oracle requires in both phases.

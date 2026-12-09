@@ -7,6 +7,22 @@
   "env_vars": {},
   "id": "23418",
   "php_version": "8.6-94e8c54",
+  "reclamation": {
+    "clean_runs": 1,
+    "oracle": "gdb_canary",
+    "phases": {
+      "clean_run": {
+        "detail": "1/1 clean runs exited 0 without crash",
+        "pass": true
+      },
+      "gdb_canary": {
+        "detail": "run 1/1: stale pointer reached at use_site (2 time(s)), but memory[P+0:+2] never matched CANARY",
+        "pass": false
+      }
+    },
+    "proven": false,
+    "runs": 1
+  },
   "reproduction": {
     "asan": {
       "candidate": "records/testcases/23418/23418.php",

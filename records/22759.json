@@ -4,6 +4,22 @@
   "env_vars": {},
   "id": "22759",
   "php_version": "8.6-94e8c54",
+  "reclamation": {
+    "clean_runs": 1,
+    "oracle": "gdb_canary",
+    "phases": {
+      "clean_run": {
+        "detail": "1/1 clean runs exited 0 without crash",
+        "pass": true
+      },
+      "gdb_canary": {
+        "detail": "run 1/1: free_site (main/poll/poll_core.c:241) was never reached",
+        "pass": false
+      }
+    },
+    "proven": false,
+    "runs": 1
+  },
   "reproduction": {
     "asan": {
       "cli_args": [],

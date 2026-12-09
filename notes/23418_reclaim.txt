@@ -1,0 +1,44 @@
+Bug 23418 — Reclaim Primitive: NOT PROVEN
+
+UAF Summary:
+  phar_get_entry_info_dir() in ext/phar/util.c allocates a path string `test`
+  via spprintf, then efree(test), then passes the freed `test` to another
+  spprintf which calls strlen(test) on the dangling pointer.
+
+  free_site: ext/phar/util.c:1344 — efree(test) in mount-failure path
+  use_site:  main/spprintf.c:525  — strlen(s) where s == freed test pointer
+
+Oracle Result:
+  The stale pointer IS reached at the use_site (2 hits), confirming the UAF
+  triggers in the release build. However, memory[P+0:+2] never matches the
+  canary because the freed memory cannot be reclaimed with controlled content.
+
+Why Reclaim Fails:
+  1. No PHP execution window: efree(test) and strlen(test) occur within the
+     same C function (phar_get_entry_info_dir), separated only by an `if`
+     check. No PHP callbacks or user-controllable allocations intervene.
+
+  2. Free-list pointer overwrites offset 0: Zend MM's zend_mm_free_small()
+     writes the previous bin free-list head pointer at offset 0 of the freed
+     block. This overwrites the first 8 bytes, destroying any canary content.
+
+  3. No same-bin allocation between free and use: The subsequent spprintf for
+     the error message allocates a smart_string buffer starting at 256 bytes
+     (SMART_STRING_START_SIZE), which goes to bin-256. The freed `test` buffer
+     is in bin-32 (spprintf shrinks via erealloc to test_len+1 ≈ 30 bytes).
+     No bin-32 allocation occurs between efree and strlen.
+
+  4. Canary is random: Even if the free-list pointer's low 2 bytes could be
+     predicted, the canary is randomly generated per oracle run, making a
+     match essentially impossible (1/65536 probability).
+
+Allocation Analysis:
+  spprintf("%s%s", entry->tmp, path_suffix) → initial smart_string emalloc(256)
+  → erealloc(buf, test_len+1) shrinks to ~30 bytes → bin-32 in Zend MM.
+  ASAN reports region_bytes=224 because ASAN uses system malloc (different
+  size classes than Zend MM bins).
+
+Conclusion:
+  The UAF is real and reproducible, but the reclaim primitive is NOT achievable.
+  The free-to-use window is entirely within C code with no opportunity for PHP
+  to inject a controlled allocation into the freed bin slot.
