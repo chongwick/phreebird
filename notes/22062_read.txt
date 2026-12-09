@@ -1,0 +1,138 @@
+Bug 22062 Arbitrary Read Analysis
+===================================
+PHP 8.6.0-dev | SplDoublyLinkedList heap-use-after-free
+Oracle: read_oracle_2.py | Verdict: NOT PROVEN
+
+Summary
+-------
+The UAF primitive triggers correctly (stale_ptr_hits > 0, free_hits > 0) and
+bin-32 reclamation is proven.  However, the type confusion cannot be leveraged
+for arbitrary read under the oracle's lockdown (open_basedir, disable_functions,
+ffi.enable=false, allow_url_fopen=0).
+
+UAF Mechanism (confirmed working)
+---------------------------------
+- Bug: spl_dllist_it_helper_move_forward (spl_dllist.c:858) uses a stale
+  traverse_pointer after the destructor frees the next element via offsetUnset.
+- Trigger: foreach with IT_MODE_DELETE + IT_MODE_FIFO.  Element A is a Reader
+  object whose __destruct calls offsetUnset(0), freeing element B.  After the
+  destructor returns, CHECK_ADDREF writes to freed B at offset 28.
+- Reclamation: 500× pack("C7", ...) strings (bin-32) spray into the freed slot.
+- Spec fix: free_site changed from spl_dllist.c:796 to spl_dllist.c:793 because
+  the aarch64 release build's debug info incorrectly maps line 796 to the
+  spl_ptr_llist_offset NULL-return branch instead of the actual efree path.
+
+Why Arbitrary Read Fails
+------------------------
+
+1. PHP 8.6 layout breaks string inflation (the Charles Fol technique)
+
+   In PHP 7.x the spl_ptr_llist_element had an explicit `rc` field at offset 16,
+   which overlapped zend_string.len.  Calling next() on multiple dangling lists
+   incremented rc, inflating the string length → arbitrary R/W.
+
+   In PHP 8.x the rc was moved to Z_EXTRA(elem->data) = data.u2 at offset 28.
+   This overlaps zend_string.val[4..7], NOT zend_string.len (offset 16).
+   Incrementing offset 28 changes string content bytes, not the length.
+   The inflation primitive is broken.
+
+2. Value / type mutual exclusion in bin-32 reclamation
+
+   The stale pointer reads a zval from offset 16-31 of the reclaimed 32-byte node.
+
+   zend_string reclamation (0-7 byte strings):
+     offset 16 = len  (always 0-7, too small for a valid address)
+     offset 24 = val[0..3]  (fully controlled, any type byte)
+   → Can set any type, but value is always 0-7.
+
+   spl_ptr_llist_element reclamation (pushing into secondary list):
+     offset 16 = data.value  (any PHP value, e.g. TARGET_ADDR-24)
+     offset 24 = data.u1.type_info  (determined by PHP type system)
+   → Can set any value, but type is IS_LONG(4), IS_DOUBLE(5), etc.
+
+   No single bin-32 allocation gives independent control of BOTH offset 16
+   (value) and offset 24 (type).  Forging IS_STRING(6) with value=TARGET_ADDR-24
+   is impossible through standard PHP allocations.
+
+3. GC_ADDREF write crashes after PROT_READ
+
+   IS_STRING with IS_TYPE_REFCOUNTED:  ZVAL_COPY calls GC_ADDREF, which writes
+   to the string's gc.refcount.  If the string pointer is on the target page:
+     - PROT_NONE → SIGSEGV (READ fault on ldr) → oracle sets PROT_READ
+     - ldr retries and succeeds, str (write-back) fails → second SIGSEGV → crash
+   The oracle sets PROT_READ only (not PROT_READ|PROT_WRITE), so the write
+   always fails.
+
+   IS_STRING without IS_TYPE_REFCOUNTED:  No GC_ADDREF.  But value = len = 7.
+   Accessing the "string" reads from address 7+24=31 → SIGSEGV on page 0,
+   NOT the target page.  Oracle doesn't handle it → crash.
+
+4. /proc/self/mem blocked by open_basedir
+
+   open_basedir=/work/records/testcases.  SplFileObject('/proc/self/mem') is
+   blocked because /proc/self/mem is outside the allowed directory.  All file-
+   reading PHP functions go through the stream layer which enforces open_basedir.
+
+   fopen is disabled.  SplFileObject respects open_basedir.  Custom stream
+   wrappers (stream_wrapper_register without STREAM_IS_URL) bypass open_basedir
+   for the wrapper OPEN, but the wrapper's PHP code still can't read from
+   /proc/self/mem at the OS level.
+
+   Symlink tricks don't work: PHP resolves symlinks before checking open_basedir.
+
+5. No other read mechanism available
+
+   - FFI: disabled (ffi.enable=false)
+   - dl(): disabled
+   - pcntl_exec: disabled (can't re-exec without restrictions)
+   - pcntl_fork: available but child inherits same INI restrictions
+   - shmop_open: creates new SHM segments, can't map to target address
+   - All exec-family functions: disabled
+
+Approaches Explored
+-------------------
+- zend_string spray with IS_LONG type (val[0]=0x04): UAF works, $item=7, no
+  page fault, no read.  Clean exit.
+- zend_string spray with IS_STRING type (val[0]=0x06, no IS_TYPE_REFCOUNTED):
+  ZVAL_COPY succeeds (no GC_ADDREF), but value=7 → SIGSEGV at address 31
+  (not target page) → crash.
+- spl_ptr_llist_element chain (secondary list in destructor): creates traversable
+  chain but all data types are IS_LONG/IS_DOUBLE → no pointer dereference.
+- Two-stage reclamation (free detected spray string, re-reclaim with different
+  type): any new allocation overwrites ALL 32 bytes, can't preserve value at
+  offset 16 while changing type at offset 24.
+- HashTable Bucket reclamation: Buckets are part of arData (larger allocation),
+  not standalone bin-32.  Integer key Buckets have key=NULL → type=IS_UNDEF.
+  String key Buckets have key pointer with 32-byte alignment → lowest byte 0x00
+  or 0x20 etc., never a valid zval type.
+- SplFileObject /proc/self/mem: blocked by open_basedir.  Even inside custom
+  stream wrappers.
+- php://fd/N: only fds 0-2 available (stdin/stdout/stderr).  No /proc/self/mem fd.
+- pcntl_fork + child process: same PHP INI restrictions.  Can't re-exec
+  (pcntl_exec disabled).
+
+Oracle Runs
+-----------
+Run 1 (IS_STRING spray, val[0]=0x06):
+  GDB:   FAIL — SECRET.hex() not found in stdout (stdout_len=0)
+  Clean: rc=139 CRASH (SIGSEGV at address 31)
+
+Run 2 (IS_LONG spray, val[0]=0x04):
+  GDB:   FAIL — SECRET.hex() not found in stdout (stdout_len=0)
+  Clean: rc=0, no crash, no secret leaked
+
+Both runs pass the UAF instrumentation checks (free_site, use_site,
+stale_ptr_hits) but fail on the read requirements (secret_page_faults,
+SECRET.hex() in stdout).
+
+Conclusion
+----------
+Bug 22062 provides a UAF with proven reclamation in PHP 8.6, but the type
+confusion primitive is INSUFFICIENT for arbitrary read.  The PHP 8.x layout
+change (SPL_LLIST_RC moved from offset 16 to offset 28) eliminates the string
+length inflation technique.  Without string inflation, there is no path from
+the UAF to a read primitive under the oracle's sandbox constraints.
+
+The bug may still be exploitable for CODE EXECUTION (bypassing disable_functions)
+via object vtable corruption or fake zend_closure construction, but that requires
+a write primitive, not just a read, and is outside the scope of the read oracle.

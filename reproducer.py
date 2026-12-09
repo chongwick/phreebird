@@ -59,6 +59,9 @@ def version_group(php_version: str) -> str:
 
 
 def resolve_build(php_version: str, variant: str) -> Path:
+    exact = BUILDS_DIR / php_version / variant / "src" / "sapi" / "cli" / "php"
+    if exact.exists():
+        return exact
     group = version_group(php_version)
     return BUILDS_DIR / group / variant / "src" / "sapi" / "cli" / "php"
 

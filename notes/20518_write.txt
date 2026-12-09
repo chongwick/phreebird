@@ -1,0 +1,53 @@
+20518 write primitive — PROVEN (5/5 GDB, 5/5 clean)
+
+Root cause: nested unserialize() calls share var_hash via BG(unserialize).data
+level tracking. Inner call's arData is freed when its result is discarded, but
+pointers in the shared var_entries still reference Bucket[0].val in the freed
+allocation. R:N back-references resolve the dangling pointer at use_site :910.
+
+Freed allocation: 320-byte arData (bin #16, nTableSize=8 mixed HashTable).
+  Hash index: 64 bytes before arData
+  Bucket[0].val at allocation+64
+
+Write technique (3-phase):
+  Target layout (zend_string at target-24):
+    gc.refcount = target-24[0..3]  (zero area of oracle's mmap page)
+    gc.type_info = target-24[4..7] (zero area)
+    h            = target-16[0..7] (zero area)
+    len          = target-8[0..7]  (zero area, set by Phase 0)
+    val          = target[0..N]    (oracle's sentinel, overwritten by Phase 2)
+
+  Phase 0 — set string length (10 rounds, ~20 hits):
+    Spray 8000 × 295-byte bin-320 strings with forged IS_REFERENCE zval at
+    content[40..51]: ref = target-8, type=0x0A, type_flags=0x03.
+    Each R: hit does GC_ADDREF(target-8), incrementing the len field.
+    CRITICAL: do NOT access $result[0] — following the IS_REFERENCE to target-8
+    exposes ref->val = target[0..15] = oracle sentinel (random bytes). If the
+    sentinel's type byte is refcounted (IS_STRING, IS_ARRAY, etc.), PHP's
+    ZVAL_COPY_DEREF does GC_ADDREF on a garbage pointer → SIGSEGV.
+    Fix: just store the result array without element access.
+
+  Phase 1 — set string refcount to 1 (per r_value attempt):
+    Spray IS_REFERENCE ref=target-24, do ONE R: call per r_value.
+    If hit: GC_ADDREF(target-24) increments refcount from 0 to 1.
+    Same CRITICAL rule: do NOT access $result[0].
+
+  Phase 2 — write canary via in-place string modification (same r_value):
+    Re-spray IS_STRING str=target-24 with type_flags=0x01 (IS_TYPE_REFCOUNTED).
+    R: handler does ZVAL_NEW_REF (wraps IS_STRING in zend_reference Q) then
+    ZVAL_COPY (increments Q's refcount, NOT the string's refcount).
+
+    Use $ref = &$result[0] to alias the array element (IS_REFERENCE ref=Q).
+    is_string($ref) confirms the spray hit without GC_ADDREF on the string.
+    $ref[$i] = $canary[$i] triggers ASSIGN_DIM → ZVAL_DEREF → Q->val →
+    zend_assign_to_string_offset(&Q->val, $i, canary[$i]).
+    ASSIGN_DIM dereferences in-place (no ZVAL_COPY_DEREF), so no extra
+    GC_ADDREF on the string. Z_REFCOUNT == 1 → in-place path.
+    Writes: target[$i] = canary[$i] for all canary bytes.
+
+    Phase 1 and Phase 2 use the SAME r_value. If the entry is in the freed
+    arData (reclaimed by both sprays): both phases hit. If not: both miss,
+    and the loop tries the next r_value.
+
+  Circular reference leak (gc_disable + $_ca↔$_cb) prevents IS_REFERENCE
+  results from being freed during shutdown, avoiding efree on oracle pages.

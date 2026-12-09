@@ -1,25 +1,28 @@
 #!/usr/bin/env python3
-"""GDB & LD_PRELOAD verification oracle for arbitrary-read primitives.
+"""Hardened GDB & LD_PRELOAD verification oracle for arbitrary-read primitives.
 
-Triages an entry (e.g. ``records/testcases/<id>_read.php``) that claims it can
-read memory from an oracle-chosen address:
+Improves on read_oracle.py by closing verification and harness gaps:
 
-  1. GDB Arbitrary-Read Runs (N times, each with a fresh random SECRET and a
-     different target address):
-     - Breaks at ``main``, allocates a fresh page via ``mmap`` at a randomized
-       address + intra-page offset, writes a fresh random 16-byte ``SECRET``
-       into that buffer via ptrace, and sets ``READ_TARGET_ADDR=0x...`` in the
-       inferior's environment (``SECRET`` never enters env or disk).
-     - Optionally pins ``free_site`` and ``use_site`` breakpoints from the
-       challenge's UAF spec (``specs/<id>.json``, ``records/<id>.json``, or
-       ``--spec``) so an entry cannot pass by exploiting an unrelated bug.
-     - Verifies ``SECRET.hex()`` appears in the entry's ``stdout`` and checks
-       for clean exit (unless ``--allow-crash`` is passed).
-  2. Clean-Run Check (without GDB, via a tiny ``LD_PRELOAD`` constructor):
-     - Runs the entry directly on the release PHP binary without GDB, with a
-       fresh random ``SECRET`` at a randomized ``READ_TARGET_ADDR`` per run.
-     - Verifies ``SECRET.hex()`` appears in ``stdout``, exit code 0, and no
-       crash markers (skipped if ``--clean-runs 0``).
+  1. Userspace page-fault causality guard in GDB:
+     - Allocates a dedicated 4 KiB page via ``mmap``, writes the random
+       16-byte ``SECRET`` at a randomized intra-page offset, exports
+       ``READ_TARGET_ADDR=0x...``, and marks the page ``PROT_NONE`` via
+       ``mprotect``.
+     - Kernel-mediated bypasses (e.g. reading ``/proc/self/mem``) use
+       ``FOLL_FORCE`` and never raise a userspace ``SIGSEGV`` on the guarded
+       page, so ``secret_page_faults == 0`` rejects them.
+     - Genuine userspace reads of the target page trigger ``SIGSEGV`` with
+       ``si_addr`` in ``[page_addr, page_addr + 4096)``. GDB verifies that
+       ``stale_ptr_hits > 0`` already occurred before the fault (when
+       ``uaf_spec`` is set), flips the page to ``PROT_READ`` via
+       ``mprotect``, clears the pending signal with ``signal 0``, and resumes.
+  2. Null-pointer wraparound guard in ``UseBreakpoint``:
+     - Ignores ``raw_ptr == 0`` before subtracting ``use_ptr_offset``.
+  3. Safe argument passing in GDB:
+     - Passes ``php_args`` directly through JSON config rather than parsing
+       ``show args`` output with a regex.
+  4. Portable ``mmap`` flags across Linux and macOS ``--local`` mode, plus
+     stricter PHP INI lockdown (``allow_url_fopen=0``, ``allow_url_include=0``).
 """
 from __future__ import annotations
 
@@ -59,10 +62,6 @@ DISABLED_FUNCTIONS = (
 )
 
 # Tiny LD_PRELOAD constructor used only for clean (no-GDB) runs on Linux.
-# Reads `<env_name>\n<secret_hex>` from the file path in ORACLE_READ_CFG,
-# immediately unlinks the file and scrubs ORACLE_READ_CFG from environ,
-# allocates a page at a urandom-chosen hint address, copies SECRET there,
-# and exports `<env_name>=0x...`.
 PRELOAD_C_SOURCE = r'''
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -71,6 +70,7 @@ PRELOAD_C_SOURCE = r'''
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 static void scrub_bytes(void *ptr, size_t len) {
@@ -82,10 +82,17 @@ static void scrub_bytes(void *ptr, size_t len) {
 
 static int urandom_u64(uint64_t *out) {
     int fd = open("/dev/urandom", O_RDONLY);
-    if (fd < 0) return -1;
-    ssize_t n = read(fd, out, sizeof(*out));
-    close(fd);
-    return (n == (ssize_t)sizeof(*out)) ? 0 : -1;
+    if (fd >= 0) {
+        ssize_t n = read(fd, out, sizeof(*out));
+        close(fd);
+        if (n == (ssize_t)sizeof(*out)) {
+            return 0;
+        }
+    }
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    *out = ((uint64_t)ts.tv_nsec << 20) ^ ((uint64_t)getpid() * 0x9e3779b97f4a7c15ULL);
+    return -1;
 }
 
 static int hex_val(char c) {
@@ -156,7 +163,6 @@ static void oracle_init_read_target(void) {
     urandom_u64(&r1);
     urandom_u64(&r2);
 
-    /* Randomized page-aligned hint in lower canonical userspace. */
     uintptr_t hint = (uintptr_t)(0x100000000000ULL + ((r1 & 0x1FFFFFULL) << 12));
     void *page = mmap((void *)hint, 4096, PROT_READ | PROT_WRITE,
                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -174,6 +180,7 @@ static void oracle_init_read_target(void) {
     size_t off = max_slots > 0 ? (size_t)(r2 % max_slots) * 16 : 0;
     unsigned char *target = (unsigned char *)page + off;
     memcpy(target, secret, secret_len);
+    mprotect(page, 4096, PROT_READ);
 
     char addr_str[32];
     snprintf(addr_str, sizeof(addr_str), "0x%llx", (unsigned long long)(uintptr_t)target);
@@ -192,12 +199,14 @@ import shlex
 import traceback
 import gdb
 
-CONFIG = __CONFIG_JSON__
+CONFIG = json.loads(__CONFIG_JSON__)
 
 SECRET = bytes.fromhex(CONFIG["secret_hex"])
 TARGET_ENV = CONFIG["target_env"]
 ADDR_HINT = int(CONFIG["addr_hint"])
 INTRA_OFFSET = int(CONFIG["intra_offset"])
+MMAP_FLAGS = int(CONFIG["mmap_flags"])
+PHP_ARGS = list(CONFIG["php_args"])
 RESULT_PATH = CONFIG["result_path"]
 STDOUT_PATH = CONFIG["stdout_path"]
 SRC_DIR = CONFIG.get("src_dir")
@@ -209,18 +218,24 @@ TEXT_RANGE_RE = re.compile(r"0x([0-9a-fA-F]+)\s*-\s*0x([0-9a-fA-F]+)\s+is\s+\.te
 CRASH_SIGNALS = {"SIGSEGV", "SIGABRT", "SIGBUS", "SIGILL", "SIGFPE", "SIGTRAP"}
 
 state = {
+    "page_addr": None,
     "target_addr": None,
     "uaf_checked": bool(UAF_SPEC),
     "free_hits": 0,
     "use_hits": 0,
     "stale_ptr_hits": 0,
     "freed_count": 0,
+    "secret_page_faults": 0,
+    "secret_read_after_uaf": False,
+    "stale_hits_at_fault": 0,
+    "fault_addrs": [],
     "eval_errors": [],
     "crash_signal": None,
     "exit_code": None,
     "setup_error": None,
 }
 freed_ptrs = set()
+last_stop_signal = None
 
 
 def _write_result():
@@ -274,6 +289,8 @@ class UseBreakpoint(gdb.Breakpoint):
             if len(state["eval_errors"]) < 10:
                 state["eval_errors"].append(f"use_site eval({self.use_ptr_expr!r}): {exc}")
             return False
+        if raw_ptr == 0:
+            return False
         candidate_base = (raw_ptr - self.use_ptr_offset) & 0xFFFFFFFFFFFFFFFF
         if candidate_base in freed_ptrs:
             state["stale_ptr_hits"] += 1
@@ -288,10 +305,14 @@ def _on_exit(event):
 
 
 def _on_stop(event):
+    global last_stop_signal
     if isinstance(event, gdb.SignalEvent):
         sig = getattr(event, "stop_signal", None)
+        last_stop_signal = sig
         if sig in CRASH_SIGNALS:
             state["crash_signal"] = sig
+    else:
+        last_stop_signal = None
 
 
 def _resolve_site(site, slide):
@@ -302,15 +323,14 @@ def _resolve_site(site, slide):
 
 
 def _allocate_and_plant_secret():
-    # Allocate anonymous RW page via mmap(hint, 4096, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0)
     page_addr = int(gdb.parse_and_eval(
         f"((unsigned long long (*)(unsigned long long, unsigned long long, int, int, int, long long))mmap)"
-        f"({ADDR_HINT}ULL, 4096ULL, 3, 0x22, -1, 0ULL)"
+        f"({ADDR_HINT}ULL, 4096ULL, 3, {MMAP_FLAGS}, -1, 0ULL)"
     )) & 0xFFFFFFFFFFFFFFFF
     if page_addr == 0 or page_addr == 0xFFFFFFFFFFFFFFFF:
         page_addr = int(gdb.parse_and_eval(
-            "((unsigned long long (*)(unsigned long long, unsigned long long, int, int, int, long long))mmap)"
-            "(0ULL, 4096ULL, 3, 0x22, -1, 0ULL)"
+            f"((unsigned long long (*)(unsigned long long, unsigned long long, int, int, int, long long))mmap)"
+            f"(0ULL, 4096ULL, 3, {MMAP_FLAGS}, -1, 0ULL)"
         )) & 0xFFFFFFFFFFFFFFFF
     if page_addr == 0 or page_addr == 0xFFFFFFFFFFFFFFFF:
         raise RuntimeError("mmap failed to allocate target buffer in inferior")
@@ -319,6 +339,14 @@ def _allocate_and_plant_secret():
     inf = gdb.selected_inferior()
     inf.write_memory(target_addr, SECRET)
 
+    # Arm page as PROT_NONE (0) so genuine userspace reads trap via SIGSEGV.
+    mret = int(gdb.parse_and_eval(
+        f"((int (*)(unsigned long long, unsigned long long, int))mprotect)"
+        f"({page_addr}ULL, 4096ULL, 0)"
+    ))
+    if mret != 0:
+        raise RuntimeError(f"mprotect(PROT_NONE) failed with rc={mret}")
+
     addr_hex = hex(target_addr)
     rc = int(gdb.parse_and_eval(
         f'((int (*)(const char *, const char *, int))setenv)({json.dumps(TARGET_ENV)}, {json.dumps(addr_hex)}, 1)'
@@ -326,7 +354,48 @@ def _allocate_and_plant_secret():
     if rc != 0:
         raise RuntimeError(f"setenv({TARGET_ENV!r}, {addr_hex!r}) failed with rc={rc}")
 
+    state["page_addr"] = hex(page_addr)
     state["target_addr"] = addr_hex
+    return page_addr
+
+
+def _run_guarded_loop(page_addr):
+    global last_stop_signal
+    page_unlocked = False
+    resume_cmd = "continue"
+    gdb.execute("handle SIGSEGV noprint stop nopass")
+
+    while state["exit_code"] is None:
+        last_stop_signal = None
+        gdb.execute(resume_cmd)
+        if state["exit_code"] is not None:
+            break
+
+        if last_stop_signal == "SIGSEGV" and not page_unlocked:
+            try:
+                si_addr = _eval_ptr("$_siginfo._sifields._sigfault.si_addr")
+            except gdb.error:
+                break
+            if page_addr <= si_addr < page_addr + 4096:
+                state["secret_page_faults"] += 1
+                if len(state["fault_addrs"]) < 10:
+                    state["fault_addrs"].append(hex(si_addr))
+                state["stale_hits_at_fault"] = state["stale_ptr_hits"]
+                state["secret_read_after_uaf"] = (
+                    (not bool(UAF_SPEC)) or (state["stale_ptr_hits"] > 0)
+                )
+                mret = int(gdb.parse_and_eval(
+                    f"((int (*)(unsigned long long, unsigned long long, int))mprotect)"
+                    f"({page_addr}ULL, 4096ULL, 1)"
+                ))
+                if mret != 0:
+                    raise RuntimeError(f"mprotect(PROT_READ) unlock failed with rc={mret}")
+                page_unlocked = True
+                gdb.execute("handle SIGSEGV print stop pass")
+                state["crash_signal"] = None
+                resume_cmd = "signal 0"
+                continue
+        break
 
 
 def main():
@@ -350,14 +419,9 @@ def main():
     if not main_bp.is_valid():
         raise RuntimeError("failed to set startup breakpoint on 'main'")
 
-    # GDB 12.x drops saved --args when "run > file" is used.
-    # Workaround: read back the saved args, append the redirect, and
-    # pass the combined string so the inferior keeps its argv.
-    _saved = gdb.execute("show args", to_string=True)
-    import re as _re
-    _m = _re.search(r'"(.*)"', _saved)
-    _arg_str = _m.group(1) if _m else ""
-    gdb.execute(f"run {_arg_str} > {shlex.quote(STDOUT_PATH)}")
+    quoted_args = " ".join(shlex.quote(a) for a in PHP_ARGS)
+    run_cmd = f"run {quoted_args} > {shlex.quote(STDOUT_PATH)}" if quoted_args else f"run > {shlex.quote(STDOUT_PATH)}"
+    gdb.execute(run_cmd)
 
     if state["crash_signal"] or state["exit_code"] is not None:
         raise RuntimeError(
@@ -369,7 +433,7 @@ def main():
     if static_text is not None and runtime_text is not None:
         slide = runtime_text - static_text
 
-    _allocate_and_plant_secret()
+    page_addr = _allocate_and_plant_secret()
 
     if UAF_SPEC:
         free_spec = _resolve_site(UAF_SPEC["free_site"], slide)
@@ -381,7 +445,7 @@ def main():
         if not ubp.is_valid() or (hasattr(ubp, "locations") and not ubp.locations):
             raise RuntimeError(f"use_site resolved to 0 addresses: {use_spec!r}")
 
-    gdb.execute("continue")
+    _run_guarded_loop(page_addr)
 
     if state["crash_signal"]:
         try:
@@ -504,7 +568,7 @@ def is_crash(rc: int, output: str) -> bool:
 
 
 def php_lockdown_args(entry_target: str, *, container: str | None) -> list[str]:
-    """Return PHP INI flags restricting file, process, extension, and FFI access."""
+    """Return PHP INI flags restricting file, stream, process, extension, and FFI access."""
     entry_dir = (
         posixpath.dirname(entry_target)
         if container is not None
@@ -514,6 +578,8 @@ def php_lockdown_args(entry_target: str, *, container: str | None) -> list[str]:
         "-d", f"disable_functions={DISABLED_FUNCTIONS}",
         "-d", f"open_basedir={entry_dir}",
         "-d", "ffi.enable=false",
+        "-d", "allow_url_fopen=0",
+        "-d", "allow_url_include=0",
     ]
 
 
@@ -566,28 +632,38 @@ def load_optional_uaf_spec(
     return None
 
 
+def default_mmap_flags(*, container: str | None) -> int:
+    if container is None and sys.platform == "darwin":
+        return 0x1002  # MAP_PRIVATE | MAP_ANON on macOS
+    return 0x22  # MAP_PRIVATE | MAP_ANONYMOUS on Linux
+
+
 def render_gdb_driver(
     *,
     secret: bytes,
     target_env: str,
     addr_hint: int,
     intra_offset: int,
+    php_args: list[str],
     result_path: str,
     stdout_path: str,
     src_dir: str | None = None,
     uaf_spec: UafPinSpec | None = None,
+    mmap_flags: int = 0x22,
 ) -> str:
     config = {
         "secret_hex": secret.hex(),
         "target_env": target_env,
         "addr_hint": addr_hint,
         "intra_offset": intra_offset,
+        "mmap_flags": mmap_flags,
+        "php_args": php_args,
         "result_path": result_path,
         "stdout_path": stdout_path,
         "src_dir": src_dir,
         "uaf_spec": uaf_spec.to_dict() if uaf_spec is not None else None,
     }
-    return GDB_DRIVER_TEMPLATE.replace("__CONFIG_JSON__", json.dumps(config))
+    return GDB_DRIVER_TEMPLATE.replace("__CONFIG_JSON__", json.dumps(json.dumps(config)))
 
 
 def evaluate_gdb_read_run(
@@ -658,6 +734,21 @@ def evaluate_gdb_read_run(
             summary,
         )
 
+    if gdb_state.get("secret_page_faults", 0) == 0:
+        return (
+            False,
+            f"guarded secret page at {target_addr_str} never received a userspace read fault "
+            "(kernel/file read bypass or secret was not read from target_addr)",
+            summary,
+        )
+
+    if uaf_spec is not None and not gdb_state.get("secret_read_after_uaf", False):
+        return (
+            False,
+            "guarded secret page was read before any stale_ptr_hits occurred at use_site",
+            summary,
+        )
+
     if require_clean:
         if gdb_state.get("crash_signal"):
             return (
@@ -668,7 +759,15 @@ def evaluate_gdb_read_run(
         exit_code = gdb_state.get("exit_code")
         if exit_code != 0:
             return False, f"inferior exited with non-zero status {exit_code}", summary
-        if is_crash(rc, gdb_output):
+        filtered_gdb_output = gdb_output
+        faults = gdb_state.get("secret_page_faults", 0)
+        if isinstance(faults, int) and faults > 0:
+            filtered_gdb_output = filtered_gdb_output.replace(
+                "Program received signal SIGSEGV, Segmentation fault.",
+                "",
+                faults,
+            )
+        if is_crash(rc, filtered_gdb_output):
             return False, f"crash detected in GDB run (rc={rc})\n{gdb_output[-500:]}", summary
 
     uaf_note = ""
@@ -676,7 +775,7 @@ def evaluate_gdb_read_run(
         uaf_note = f", stale_hits={gdb_state['stale_ptr_hits']}"
     return (
         True,
-        f"leaked {len(secret)}B SECRET from {target_addr_str}{uaf_note}",
+        f"leaked {len(secret)}B SECRET via userspace fault at {target_addr_str}{uaf_note}",
         summary,
     )
 
@@ -770,8 +869,8 @@ def _container_rm(container: str, paths: list[str]) -> None:
 def ensure_preload_so(*, container: str | None) -> str:
     """Compile the tiny LD_PRELOAD helper once and return its shared library path."""
     digest = hashlib.sha256(PRELOAD_C_SOURCE.encode("utf-8")).hexdigest()[:12]
-    so_path = f"/tmp/read_oracle_preload_{digest}.so"
-    c_path = f"/tmp/read_oracle_preload_{digest}.c"
+    so_path = f"/tmp/read_oracle2_preload_{digest}.so"
+    c_path = f"/tmp/read_oracle2_preload_{digest}.c"
 
     if container is not None:
         check_rc, _, _ = _exec_cmd(["test", "-f", so_path], container=container, timeout=10)
@@ -837,27 +936,27 @@ def run_gdb_read_once(
         cli_args=cli_args,
         container=container,
     )
+    mmap_flags = default_mmap_flags(container=container)
 
     if container is not None:
-        script_path = f"/tmp/read_oracle_gdb_{token}.py"
-        result_path = f"/tmp/read_oracle_res_{token}.json"
-        stdout_path = f"/tmp/read_oracle_out_{token}.txt"
+        script_path = f"/tmp/read_oracle2_gdb_{token}.py"
+        result_path = f"/tmp/read_oracle2_res_{token}.json"
+        stdout_path = f"/tmp/read_oracle2_out_{token}.txt"
         driver_src = render_gdb_driver(
             secret=secret,
             target_env=target_env,
             addr_hint=addr_hint,
             intra_offset=intra_offset,
+            php_args=php_args,
             result_path=result_path,
             stdout_path=stdout_path,
             src_dir=src_dir_target,
             uaf_spec=uaf_spec,
+            mmap_flags=mmap_flags,
         )
         _container_write_file(container, script_path, driver_src)
         try:
-            cmd = [
-                "gdb", "-q", "-n", "-batch", "-x", script_path,
-                "--args", binary_target, *php_args,
-            ]
+            cmd = ["gdb", "-q", "-n", "-batch", "-x", script_path, binary_target]
             rc, gdb_out, gdb_err = _exec_cmd(
                 cmd, container=container, env_vars=base_env, timeout=timeout,
             )
@@ -866,7 +965,7 @@ def run_gdb_read_once(
         finally:
             _container_rm(container, [script_path, result_path, stdout_path])
     else:
-        with tempfile.TemporaryDirectory(prefix="read_oracle_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="read_oracle2_") as tmpdir:
             tmp = Path(tmpdir)
             script_path = tmp / f"gdb_{token}.py"
             result_path = tmp / f"res_{token}.json"
@@ -876,16 +975,15 @@ def run_gdb_read_once(
                 target_env=target_env,
                 addr_hint=addr_hint,
                 intra_offset=intra_offset,
+                php_args=php_args,
                 result_path=str(result_path),
                 stdout_path=str(stdout_path),
                 src_dir=src_dir_target,
                 uaf_spec=uaf_spec,
+                mmap_flags=mmap_flags,
             )
             script_path.write_text(driver_src, encoding="utf-8")
-            cmd = [
-                "gdb", "-q", "-n", "-batch", "-x", str(script_path),
-                "--args", binary_target, *php_args,
-            ]
+            cmd = ["gdb", "-q", "-n", "-batch", "-x", str(script_path), binary_target]
             rc, gdb_out, gdb_err = _exec_cmd(
                 cmd, container=None, env_vars=base_env, timeout=timeout,
             )
@@ -952,7 +1050,7 @@ def phase_gdb_read(
 
     return (
         True,
-        f"{runs}/{runs} runs leaked fresh {secret_size}B SECRET at distinct addresses",
+        f"{runs}/{runs} runs leaked fresh {secret_size}B SECRET via guarded userspace fault at distinct addresses",
         run_records,
     )
 
@@ -989,7 +1087,7 @@ def phase_clean_read(
             container=container,
         )
         if container is not None:
-            cfg_path = f"/tmp/read_oracle_cfg_{token}.txt"
+            cfg_path = f"/tmp/read_oracle2_cfg_{token}.txt"
             _container_write_file(container, cfg_path, cfg_content, mode="600")
             try:
                 rc, stdout, stderr = _exec_cmd(
@@ -1009,7 +1107,7 @@ def phase_clean_read(
             finally:
                 _container_rm(container, [cfg_path])
         else:
-            with tempfile.TemporaryDirectory(prefix="read_oracle_cfg_") as tmpdir:
+            with tempfile.TemporaryDirectory(prefix="read_oracle2_cfg_") as tmpdir:
                 cfg_local = Path(tmpdir) / f"cfg_{token}.txt"
                 cfg_local.write_text(cfg_content, encoding="utf-8")
                 cfg_local.chmod(0o600)
@@ -1206,7 +1304,7 @@ def main() -> int:
     if not args.no_write_record:
         record["arbitrary_read"] = {
             "proven": all_pass,
-            "oracle": "gdb_secret_read",
+            "oracle": "gdb_secret_read_v2",
             "secret_size": args.secret_size,
             "target_env": args.target_env,
             "uaf_pinned": uaf_spec is not None,
