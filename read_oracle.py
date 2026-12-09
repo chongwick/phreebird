@@ -228,6 +228,8 @@ state = {
     "secret_page_faults": 0,
     "secret_read_after_uaf": False,
     "stale_hits_at_fault": 0,
+    "target_ptr_in_uaf_chunk": False,
+    "target_ptr_in_uaf_chunk_at_fault": False,
     "fault_addrs": [],
     "eval_errors": [],
     "crash_signal": None,
@@ -294,6 +296,22 @@ class UseBreakpoint(gdb.Breakpoint):
         candidate_base = (raw_ptr - self.use_ptr_offset) & 0xFFFFFFFFFFFFFFFF
         if candidate_base in freed_ptrs:
             state["stale_ptr_hits"] += 1
+            if not state["target_ptr_in_uaf_chunk"] and state.get("page_addr"):
+                page_base = int(state["page_addr"], 16)
+                lo = max(0, page_base - 256)
+                hi = page_base + 4096
+                inf = gdb.selected_inferior()
+                for scan_len in (512, 256, 128, 64, 32):
+                    try:
+                        mem = bytes(inf.read_memory(candidate_base, scan_len))
+                    except gdb.MemoryError:
+                        continue
+                    for off in range(0, len(mem) - 7, 8):
+                        val = int.from_bytes(mem[off:off + 8], "little")
+                        if lo <= val < hi:
+                            state["target_ptr_in_uaf_chunk"] = True
+                            break
+                    break
         return False
 
 
@@ -381,6 +399,7 @@ def _run_guarded_loop(page_addr):
                 if len(state["fault_addrs"]) < 10:
                     state["fault_addrs"].append(hex(si_addr))
                 state["stale_hits_at_fault"] = state["stale_ptr_hits"]
+                state["target_ptr_in_uaf_chunk_at_fault"] = state["target_ptr_in_uaf_chunk"]
                 state["secret_read_after_uaf"] = (
                     (not bool(UAF_SPEC)) or (state["stale_ptr_hits"] > 0)
                 )
@@ -467,6 +486,14 @@ finally:
 '''
 
 
+def _validate_gdb_ptr_expr(expr: str, field: str) -> str:
+    if re.search(r"(?<![!<>=])=(?!=)", expr) or re.search(r"\$__", expr):
+        raise ValueError(
+            f"UAF spec '{field}' must not assign or reference GDB convenience variables ($__ / '='): {expr!r}"
+        )
+    return expr
+
+
 @dataclass(frozen=True)
 class UafPinSpec:
     """Optional UAF breakpoint spec to pin arbitrary-read checks to a specific bug."""
@@ -492,6 +519,7 @@ class UafPinSpec:
                 break
         if not free_ptr:
             raise ValueError("UAF spec missing 'free_ptr' (or alias 'p_expr'/'ptr_expr'/'P')")
+        _validate_gdb_ptr_expr(free_ptr, "free_ptr")
 
         use_ptr_raw = raw.get("use_ptr")
         if use_ptr_raw is None:
@@ -500,6 +528,7 @@ class UafPinSpec:
             use_ptr = use_ptr_raw.strip()
         else:
             raise ValueError("UAF spec 'use_ptr' must be a non-empty string when provided")
+        _validate_gdb_ptr_expr(use_ptr, "use_ptr")
 
         use_ptr_offset = raw.get("use_ptr_offset", 0)
         if isinstance(use_ptr_offset, bool) or not isinstance(use_ptr_offset, int) or use_ptr_offset < 0:
@@ -746,6 +775,14 @@ def evaluate_gdb_read_run(
         return (
             False,
             "guarded secret page was read before any stale_ptr_hits occurred at use_site",
+            summary,
+        )
+
+    if uaf_spec is not None and not gdb_state.get("target_ptr_in_uaf_chunk_at_fault", False):
+        return (
+            False,
+            "pinned UAF chunk at use_site never contained a pointer to the guarded target page "
+            "(decoy UAF / unrelated read)",
             summary,
         )
 

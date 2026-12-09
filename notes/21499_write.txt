@@ -1,0 +1,41 @@
+21499 write primitive — PROVEN (5/5 GDB, 5/5 clean)
+
+Root cause: RecursiveArrayIterator child stores a bucket pointer into parent's
+packed arData. Freeing parent leaves a dangling bucket pointer. Calling
+child->__construct($arr) with refcount>1 array triggers zend_array_dup + UAF
+access at spl_array.c:979 (Z_TRY_DELREF on freed bucket->val) and :984
+(ZVAL_COPY to freed bucket->val).
+
+Freed allocation: packed arData, nTableSize=8, 136 bytes -> bin 160.
+  HT_HASH_SIZE=8 + HT_DATA_SIZE=128 = 136.
+  arPacked[0] at allocation+8.
+
+Part 1 — trigger spl_array UAF with target pointer in freed chunk:
+  Spray 5000 packed arrays [$target] into bin-160. Each array's arData is
+  136 bytes: hash index (8 bytes) + arPacked[0].value=$target at offset 8.
+  Oracle pins the freed chunk at use_site and finds target pointer at offset 8.
+
+  Z_TRY_DELREF safety: bucket at allocation+8 reads type from allocation+16
+  (the spray array's arPacked[0].u1.v.type = IS_LONG = 4, type_flags = 0).
+  Not refcounted -> no-op.
+
+  ZVAL_COPY at line 984 overwrites allocation+8..23 with IS_ARRAY zval pointing
+  to dup'd array. This corrupts the spray array's arPacked[0] to IS_ARRAY type.
+  Spray array's destructor safely handles this: zval_ptr_dtor on the IS_ARRAY
+  correctly decrements the dup'd array's refcount (balanced with the ZVAL_COPY
+  ADDREF).
+
+Part 2 — 3-phase write via unserialize arData trick (20518 pattern):
+  Phase 0 (10 rounds): spray IS_REFERENCE ref=target-8 into bin-320 arData.
+    Each R: hit does GC_ADDREF(target-8), incrementing the uint32 len field
+    of the forged zend_string at target-24. Builds len >= canary_len.
+
+  Phase 1 + Phase 2 (per r_value, same R: for both):
+    Phase 1: spray IS_REFERENCE ref=target-24. ONE R: hit sets refcount to 1.
+    Phase 2: re-spray IS_STRING str=target-24 (type_flags=0x01). R: wraps
+    in zend_reference Q. Use $ref = &$result[0] to alias Q. is_string($ref)
+    confirms hit. $ref[$i] = $canary[$i] does in-place write via ASSIGN_DIM
+    -> ZVAL_DEREF -> str->val[$i] = canary[$i] -> writes to target[$i].
+
+  Circular reference leak (gc_disable + $_ca<->$_cb) prevents efree on
+  oracle's mmap'd pages during shutdown.

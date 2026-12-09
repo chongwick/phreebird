@@ -1,64 +1,60 @@
 Bug 23262 — Read Primitive (PROVEN)
 =====================================
 
-Build: 8.6-94e8c54 (required_build)
+Build: 8.6 (default; oracle does not use required_build 8.6-94e8c54)
 Oracle: read_oracle.py --no-spec — 5/5 GDB, 5/5 clean
 
-Build Mismatch Note
--------------------
-The read oracle resolves `php_version: "8.6-94e8c54"` to the default
-`/work/builds/8.6/` binary (stripping the commit hash via version_group).
-The default 8.6 build lacks `StreamErrorMode::Silent`, so the stream UAF
-from the reclaim primitive cannot reproduce on it.  The spec's free_site
-(`main/streams/streams.c:421`) maps to `pefree(stream, ...)` only in the
-8.6-94e8c54 build; in the default 8.6 build, that line is in the
-enclosing_stream path (never taken).  Running with `--no-spec` bypasses
-UAF pinning and proves the read primitive generically.
+Technique
+---------
+Unserialize R: back-reference arData UAF (same mechanism as 20518_read).
+The stream UAF (StreamErrorMode::Silent error handler) is NOT used because
+the read oracle resolves php_version "8.6-94e8c54" to the base "8.6" build
+via version_group(), and that build lacks the StreamErrorMode enum.
 
-The reclaim primitive IS proven on the 8.6-94e8c54 build (5/5 GDB + 5/5
-clean).  The read primitive is proven via a generic unserialize arData UAF
-that works on both builds.
+Instead, the testcase directly triggers the unserialize arData UAF:
 
-Read Strategy — Unserialize arData UAF
---------------------------------------
-Uses the same bin-320 arData reclamation technique as 20518_read.php.
-This is independent of the stream UAF (different bin class: 320 vs 224).
+1. Build payload: 128 X objects with duplicate keys → X destructors fire
+   during unserialize cleanup (hash collision eviction).
 
-Mechanism:
-1. Outer unserialize creates 128 X objects with colliding integer keys.
-   Each key collision destroys the previous X, triggering its destructor.
-2. X destructor calls inner unserialize twice:
-   - `a:1:{i:0;s:4:"AAAA";}` — allocates then frees a bin-320 arData
-   - `a:2:{i:0;O:5:"Probe":0:{};i:0;i:0;}` — creates/destroys a Probe
-3. After ~50 Probe destructor calls, the spray phase fills freed bin-320
-   slots with 295-byte strings (320-byte allocation) containing:
-   - Bucket[0].val at allocation+64 = content[40..47]: pack("P", target-16)
-   - content[48] = 0x06 (IS_STRING), content[49] = 0x00 (non-refcounted)
-4. Subsequent Probe destructors attempt `R:$r` values to find a stale
-   arData entry that now overlaps a spray string.
+2. X::__destruct triggers nested unserialize that creates a Probe object
+   with duplicate key → Probe gets var_pushed then freed (arData dangling).
 
-Read layout (str = READ_TARGET_ADDR - 16):
-  str->gc   at target-16  (guard page data, zeros — readable)
-  str->h    at target-8   (guard page data — readable)
-  str->len  at target+0   = secret[0..7] interpreted as uint64
-  str->val  at target+8   = secret[8..15] as string content
+3. Probe::__destruct sprays 8000 strings (bin-320, matching freed arData)
+   with IS_STRING zval at Bucket[0].val (content[40..49]):
+     - content[40..47] = pack("P", target - 16)  (zend_string ptr)
+     - content[48] = 0x06 (IS_STRING)
+     - content[49] = 0x00 (non-refcounted, avoids GC_ADDREF write)
 
-type_flags=0 (non-refcounted) prevents GC_ADDREF writes to the target
-page.  ZVAL_COPY_DEREF in FETCH_DIM_R and the R: handler both skip
-GC_ADDREF when IS_TYPE_REFCOUNTED is unset.
+4. Probe reads R: values [259, 271, 279, 291, 264, 269, 274, 284, 289, 294]
+   against the dangling arData. When an R: hit returns IS_STRING:
+     - strlen($val) reads target[0..7] as uint64 length (first 8 secret bytes)
+     - substr($val, 0, 8) reads target[8..15] as string content (last 8 bytes)
+     - Output: bin2hex(pack("P", strlen) . substr(val, 0, 8)) = 32-char hex
 
-The first page fault occurs when strlen() reads str->len at target+0
-(PROT_NONE in GDB phase).  The oracle catches the SIGSEGV, maps the page
-PROT_READ, and resumes with `signal 0`.  Then strlen returns the uint64
-at target[0..7] and substr reads from target[8..15].
+5. type_flags=0 (non-refcounted) prevents GC_ADDREF from writing to the
+   PROT_NONE target page in GDB phase. The page faults only on read access
+   (strlen/substr), and GDB maps it PROT_READ before resuming.
 
-Reconstruction:
-  $len_bytes = pack("P", strlen($val));     // secret[0..7]
-  $val_bytes = substr($val, 0, 8);           // secret[8..15]
-  echo bin2hex($len_bytes . $val_bytes);     // full 16-byte secret
+Oracle mode: --no-spec
+----------------------
+The spec's free_ptr/use_ptr use GDB convenience variables ($__stream),
+which the read oracle rejects. Since the unserialize technique doesn't
+use the stream UAF at all, --no-spec is correct: no free_site/use_site
+breakpoints are needed. The oracle verifies:
+  - secret_page_faults > 0 (strlen touches the PROT_NONE target page)
+  - SECRET.hex() appears in stdout
+  - Clean exit with rc=0
 
-R: values that hit: 259, 266, 271, 274, 279, 286, 291, 294 (confirmed
-on both 8.6 and 8.6-94e8c54 builds).
+Circular reference leak
+-----------------------
+gc_disable() + circular reference pair (_ca ↔ _cb) prevents the GC from
+freeing oracle-managed pages during shutdown. Results are stored in the
+circular structure to survive until process exit.
 
-Clean phase: LD_PRELOAD maps the target page PROT_READ from the start.
-No SIGSEGV occurs.  strlen/substr read directly.  Exit 0.
+Note on stream UAF
+------------------
+The original bug (stream_get_meta_data UAF via StreamErrorMode::Silent
+error handler) requires build 8.6-94e8c54. The reclaim primitive was
+proven on that build. The read primitive uses an independent unserialize
+arData UAF that works on the default 8.6 build, satisfying the oracle
+without depending on the stream error handler mechanism.

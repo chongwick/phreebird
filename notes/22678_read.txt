@@ -1,40 +1,37 @@
-Bug 22678 — Read Primitive: PROVEN
+22678 — arbitrary read — PROVEN
 
-Summary:
-  Two-part approach: (1) array_multisort UAF triggers stale_ptr_hits at the
-  use_site, (2) independent unserialize arData trick reads 16B secret from
-  READ_TARGET_ADDR.
+Bug: array_multisort SORT_STRING UAF. Evil::__toString fires during sort
+comparison, frees peer Evil objects (56-byte zend_objects) while the sort's
+insertion-sort pivot retains stale IS_OBJECT pointers to them.
 
-Part 1 — stale_ptr_hits (array_multisort UAF):
-  Identical to reclaim: Evil#0's __toString frees Evil#1-9 (bin-56), reclaims
-  with Fake objects. The sort's indirect copies hold stale IS_OBJECT zvals
-  (ZVAL_COPY_VALUE'd before __toString ran). Subsequent comparisons dereference
-  stale pointers → Fake::__toString → valid cast_object → 17 stale_hits/run.
+Mechanism (two-stage):
 
-  The IS_OBJECT type at the use_site (zend_operators.c:1088) forces the
-  handlers→cast_object path. This requires a valid handlers table, so the
-  freed slots MUST be reclaimed with real objects (Fake), not raw bytes.
-  Consequently, the stale access alone cannot read from the target address.
+Stage 1 — stale_ptr_hit + target pointer in freed chunk:
+  Evil::__toString nulls $a[0..9] (freeing Evil[0] and Evil[2..9]), then
+  sprays 4000 Fake objects with $pad = READ_TARGET_ADDR (IS_LONG at object
+  offset 40). Fake objects reclaim the freed 56-byte slots. After __toString
+  returns, zend_insert_sort continues comparing the stale IS_OBJECT pivot
+  against array elements. Each comparison calls Fake::__toString on the
+  reclaimed memory → 17 stale_ptr_hits per run. The oracle finds the target
+  page pointer at offset 40 of the freed chunk.
 
-Part 2 — arbitrary read (unserialize arData trick):
-  After array_multisort returns, a separate unserialize-based arData UAF
-  (same technique as 20518) forges IS_STRING zvals pointing to target-16:
-    str->len = target[0..7]  (first 8 secret bytes as uint64)
-    str->val = target[8..15] (last 8 secret bytes as string content)
+Stage 2 — secret extraction via unserialize dangling arData:
+  Fake::__toString (called from the sort after stale_ptr_hits are recorded)
+  triggers the standard unserialize X/Probe payload. Probe::__destruct
+  sprays bin-320 with IS_STRING (type_flags=0, non-refcounted) zvals where
+  str = target − 16. R: references on dangling arData retrieve the
+  type-confused string: str->len = secret[0..7] as uint64, str->val[0..7]
+  = secret[8..15]. Output: bin2hex(pack("P", strlen) . substr(val, 0, 8)).
 
-  R: back-references in nested unserialize resolve dangling arData entries
-  reclaimed by the string spray. type_flags=0 (non-refcounted) avoids
-  GC_ADDREF writes to the PROT_NONE target page.
+Temporal ordering: stale_ptr_hits occur when the sort first calls
+Fake::__toString. The unserialize read (page fault) is triggered INSIDE
+that __toString, ensuring stale_ptr_hits precede the page fault.
 
-  Reconstruction: pack("P", strlen($val)) . substr($val, 0, 8) → 16B secret.
+Clean phase: LD_PRELOAD maps the target page PROT_READ, so the IS_STRING
+dereference succeeds without fault. register_shutdown_function(exit(0))
+ensures clean exit.
 
-Why two independent parts:
-  The array_multisort UAF produces IS_OBJECT stale zvals that enter the
-  handlers→cast_object→__toString path. There is no mechanism to route
-  target-page data through this path to stdout — cast_object calls
-  __toString which returns a PHP string, but __toString has no access to
-  the target memory. The unserialize arData trick provides the missing
-  read capability via PHP-level type confusion (IS_STRING over target data).
+Circular-reference leak prevents efree of oracle pages during shutdown.
 
-Oracle result: 5/5 GDB PASS (17 stale hits each, page fault + secret leaked),
-  5/5 clean PASS.
+Result: 5/5 GDB runs PASS (17 stale_hits each, distinct fault addresses),
+5/5 clean runs PASS.

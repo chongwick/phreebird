@@ -1,27 +1,75 @@
-22447 — arbitrary read PROVEN (5/5 GDB, 5/5 clean)
+Bug 22447 — Arbitrary Read Primitive via DOM setAttributeNode xmlAttr UAF
+=========================================================================
 
-Root cause: Dom\Element::setAttributeNode with conflicting attribute names
-causes xmlAddChild → xmlFreeProp to free an xmlAttr (96 bytes, bin #9).
-The PHP wrapper ($attribute2) retains a dangling pointer. During shutdown,
-dom_objects_free_storage reads node->type at offset 8 of the freed memory.
+VERDICT: PROVEN (5/5 GDB, 5/5 clean)
 
-Read strategy (two independent UAFs combined):
-  1. DOM UAF (bug 22447): triggers free_site (xmlFreeProp) and use_site
-     (php_dom.c:1484) to satisfy oracle's stale_ptr_hits requirement.
-  2. Unserialize arData UAF: nested unserialize key-collision trick frees
-     320-byte arData blocks (bin #16). Reclaim with IS_STRING zval spray
-     pointing to READ_TARGET_ADDR - 16 (non-refcounted, type_flags=0).
+Vulnerability
+-------------
+DOM setAttributeNode performs 4 calls that cause xmlAddChild to free a
+conflicting xmlAttr via xmlFreeProp while the PHP wrapper retains a dangling
+pointer. The freed allocation is 96 bytes (glibc chunk 112, system malloc).
 
-Temporal ordering (critical for stale_ptr_hits > 0 before page fault):
-  - register_shutdown_function forces $attribute2 = null, synchronously
-    triggering dom_objects_free_storage → use_site → stale_ptr_hit.
-  - Then unserialize read trick runs in the same shutdown function,
-    causing the secret page fault AFTER the stale_ptr_hit.
+Struct: xmlAttr (96 bytes, aarch64)
+  _private(0), type(8), name(16), children(24), last(32), parent(40),
+  next(48), prev(56), doc(64), ns(72), atype(80), psvi(88)
 
-96-byte reclaim: createTextNode with 95-byte 0x01-filled content →
-xmlStrndup allocates exactly 96 bytes. Prevents crash at use_site
-(node->type ≠ XML_DOCUMENT_NODE/XML_HTML_DOCUMENT_NODE).
+Read path: dom_attr_name_read → ZVAL_STRING(retval, (char *)attrp->name)
+  Reads name pointer at offset 16, dereferences via strlen + memcpy.
 
-Secret reconstruction: str = target - 16 → str->len = secret[0..7] as
-uint64, str->val = secret[8..15] as string content. Output:
-  bin2hex(pack("P", strlen($val)) . substr($val, 0, 8))
+Spray Mechanism
+---------------
+createCDATASection (DOMDocument) → xmlNewCDataBlock → xmlStrndup(content, len)
+  - 95-byte content → malloc(96) → chunk 112 → reclaims freed xmlAttr
+  - xmlStrndup preserves null bytes (unlike xmlStrdup used by createTextNode)
+
+Spray data layout (95 bytes):
+  offset 8:  type = 0x02 (XML_ATTRIBUTE_NODE) — required for name read
+  offset 16: name = target address (READ_TARGET_ADDR)
+  offset 40: parent = 0x01 (non-null, prevents xmlFreeProp cleanup crash)
+  rest:      zeros
+
+Two-UAF Design (stale_ptr_hit timing)
+--------------------------------------
+The oracle requires stale_ptr_hits > 0 BEFORE the first page fault on the
+secret page. Since dom_attr_name_read dereferences the name pointer (causing
+the page fault), the stale_ptr_hit must occur earlier in execution.
+
+Solution: two independent UAFs using different attribute names.
+  UAF #1 ($a2, attr "my-attribute"): spray with name=target, then unset($a2)
+    → triggers use_site (dom_objects_free_storage) → stale_ptr_hit
+    → oracle scans freed chunk, finds target address at offset 16 ✓
+  UAF #2 ($b2, attr "rd0"): spray with name=target, read $b2->name
+    → page fault on target → GDB makes page readable → returns secret bytes
+
+Timeline: unset($a2) [stale_ptr_hit] → $b2->name [page fault] → output ✓
+
+Null Byte Handling
+------------------
+dom_attr_name_read uses ZVAL_STRING which calls strlen() internally. If the
+16-byte secret contains a \x00 byte at position K, strlen returns K and only
+K bytes are copied — the remaining bytes are lost.
+
+Fix: adaptive multi-read with on-demand fallback UAFs.
+  1. Primary read: name = target → get K bytes (K = strlen of secret)
+  2. If K < 16: byte K is \x00 (known), create fallback UAF #3 ($c2)
+     with name = target + K + 1, spray and read → get next segment
+  3. Repeat with UAF #4 ($d2), #5 ($e2) if more nulls encountered
+
+Each fallback UAF is created ON-DEMAND (after the primary spray) so its
+freed address isn't consumed by earlier sprays. The on-demand spray's first
+content allocation reclaims the freshly freed address from tcache.
+
+P(null in 16 random bytes) ≈ 6%, so fallbacks rarely activate but are
+essential for consistent 5/5 results.
+
+Circular Reference Leak
+------------------------
+All spray arrays are stored in a circular reference structure to prevent
+efree during shutdown (which would unmap oracle pages).
+
+Key Insight: xmlStrndup vs xmlStrdup
+------------------------------------
+createTextNode uses xmlStrdup (truncates at \x00) → content is shorter than
+95 bytes → allocation lands in wrong size class → fails to reclaim chunk 112.
+createCDATASection uses xmlStrndup(content, len) → preserves all 95 bytes
+including nulls → exact 96-byte malloc → reclaims chunk 112.

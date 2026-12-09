@@ -272,6 +272,7 @@ state = {
     "free_hits": 0,
     "use_hits": 0,
     "stale_ptr_hits": 0,
+    "target_ptr_in_uaf_chunk": False,
     "freed_count": 0,
     "eval_errors": [],
     "exit_checked": False,
@@ -284,6 +285,7 @@ state = {
 }
 freed_ptrs = set()
 g_target_addr = None
+g_page_addr = None
 
 
 def _write_result():
@@ -353,6 +355,21 @@ class UseBreakpoint(gdb.Breakpoint):
         candidate_base = (raw_ptr - self.use_ptr_offset) & 0xFFFFFFFFFFFFFFFF
         if candidate_base in freed_ptrs:
             state["stale_ptr_hits"] += 1
+            if not state["target_ptr_in_uaf_chunk"] and g_page_addr is not None:
+                lo = max(0, g_page_addr - 256)
+                hi = g_page_addr + 4096
+                inf = gdb.selected_inferior()
+                for scan_len in (512, 256, 128, 64, 32):
+                    try:
+                        mem = bytes(inf.read_memory(candidate_base, scan_len))
+                    except gdb.MemoryError:
+                        continue
+                    for off in range(0, len(mem) - 7, 8):
+                        val = int.from_bytes(mem[off:off + 8], "little")
+                        if lo <= val < hi:
+                            state["target_ptr_in_uaf_chunk"] = True
+                            break
+                    break
         return False
 
 
@@ -384,7 +401,7 @@ def _resolve_site(site, slide):
 
 
 def _allocate_and_prepare_target():
-    global g_target_addr
+    global g_target_addr, g_page_addr
     page_addr = int(gdb.parse_and_eval(
         f"((unsigned long long (*)(unsigned long long, unsigned long long, int, int, int, long long))mmap)"
         f"({ADDR_HINT}ULL, 4096ULL, 3, 0x22, -1, 0ULL)"
@@ -408,6 +425,7 @@ def _allocate_and_prepare_target():
     if rc != 0:
         raise RuntimeError(f"setenv({ADDR_ENV!r}, {addr_hex!r}) failed with rc={rc}")
 
+    g_page_addr = page_addr
     g_target_addr = target_addr
     state["target_addr"] = addr_hex
 
@@ -496,6 +514,14 @@ finally:
 '''
 
 
+def _validate_gdb_ptr_expr(expr: str, field: str) -> str:
+    if re.search(r"(?<![!<>=])=(?!=)", expr) or re.search(r"\$__", expr):
+        raise ValueError(
+            f"UAF spec '{field}' must not assign or reference GDB convenience variables ($__ / '='): {expr!r}"
+        )
+    return expr
+
+
 @dataclass(frozen=True)
 class UafPinSpec:
     """Optional UAF breakpoint spec to pin arbitrary-write checks to a specific bug."""
@@ -521,6 +547,7 @@ class UafPinSpec:
                 break
         if not free_ptr:
             raise ValueError("UAF spec missing 'free_ptr' (or alias 'p_expr'/'ptr_expr'/'P')")
+        _validate_gdb_ptr_expr(free_ptr, "free_ptr")
 
         use_ptr_raw = raw.get("use_ptr")
         if use_ptr_raw is None:
@@ -529,6 +556,7 @@ class UafPinSpec:
             use_ptr = use_ptr_raw.strip()
         else:
             raise ValueError("UAF spec 'use_ptr' must be a non-empty string when provided")
+        _validate_gdb_ptr_expr(use_ptr, "use_ptr")
 
         use_ptr_offset = raw.get("use_ptr_offset", 0)
         if isinstance(use_ptr_offset, bool) or not isinstance(use_ptr_offset, int) or use_ptr_offset < 0:
@@ -747,6 +775,13 @@ def evaluate_gdb_write_run(
                 f"use_site ({uaf_spec.use_site}) hit {gdb_state['use_hits']} time(s) "
                 f"but dereferenced pointer was never in freed_ptrs "
                 f"(eval_errors={gdb_state.get('eval_errors')})",
+                summary,
+            )
+        if not gdb_state.get("target_ptr_in_uaf_chunk", False):
+            return (
+                False,
+                "pinned UAF chunk at use_site never contained a pointer to the target page "
+                "(decoy UAF / unrelated write)",
                 summary,
             )
 

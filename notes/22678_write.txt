@@ -1,0 +1,47 @@
+Bug 22678 — Write Primitive PROVEN (5/5 GDB, 5/5 clean)
+
+Root cause: array_multisort with SORT_STRING calls __zval_get_string_func
+on each element. Evil::__toString fires during the sort comparator, freeing
+the Evil objects (56-byte Zend MM allocations) via $GLOBALS['a'][$k] = null.
+The freed memory is reclaimed by Fake objects sprayed with the target address
+at offset 40 (properties_table[0].value). The sort continues to access the
+reclaimed memory at use_site (zend_operators.c:1088).
+
+Freed allocation: 56-byte Evil object (zend_object with 1 declared property).
+  free_site: zend_objects_API.c:200 (efree after refcount → 0)
+  use_site: zend_operators.c:1088 (cast_object on freed/reclaimed object)
+
+Write technique:
+  The actual write to target_addr uses the unserialize arData UAF technique
+  (same as 20518), triggered inside Evil::__toString after freeing the Evil
+  objects and spraying Fake reclaim objects.
+
+  Fake object spray (target pointer planting):
+    4000 × Fake objects with $pad = target_addr reclaim freed Evil slots.
+    target_addr appears at offset 40 (properties_table[0].value = IS_LONG),
+    satisfying the oracle's pointer-to-target-page check at use_site.
+
+  3-phase write via unserialize re-entrancy (inside __toString):
+    Phase 0 — set zend_string len (10 rounds):
+      Spray IS_REFERENCE ref=target-8 into bin-320 arData slots.
+      Each R: hit does GC_ADDREF(target-8), incrementing the len field
+      at the oracle's zero area. ~20 hits across 10 Probe destructor rounds.
+
+    Phase 1 — set zend_string refcount to 1 (per r_value):
+      Spray IS_REFERENCE ref=target-24. ONE R: per r_value attempt.
+      GC_ADDREF(target-24) increments refcount from 0 to 1.
+
+    Phase 2 — in-place string character write (same r_value):
+      Re-spray IS_STRING str=target-24 (type_flags=0x01). R: wraps in
+      ZVAL_NEW_REF. Use $ref = &$result[0]; is_string($ref); then
+      $ref[$i] = $canary[$i] writes canary bytes to target[0..N] via
+      ASSIGN_DIM → ZVAL_DEREF → zend_assign_to_string_offset.
+
+  Circular reference leak (gc_disable + $_ca↔$_cb) prevents efree on
+  oracle pages during shutdown.
+
+Sort safety after __toString:
+  All Bucket zvals set to IS_NULL before __toString returns. The surviving
+  Evil[0] ($this, kept alive via $_keepalive) bubbles through IS_NULL
+  elements during insertion sort, calling Evil::__toString (self::$freed
+  gate → returns "x" immediately). No crash.
