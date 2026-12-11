@@ -1,33 +1,4 @@
 #!/usr/bin/env python3
-"""GDB & LD_PRELOAD verification oracle for arbitrary-write primitives.
-
-Verifies an entry (e.g. ``records/testcases/<id>_write.php``) that claims it
-can write controlled bytes to an oracle-chosen memory address:
-
-  1. GDB Arbitrary-Write Runs (N times, each with a fresh random WRITE_CANARY
-     and a different target address):
-     - Breaks at ``main``, allocates a fresh RW page via ``mmap`` at a
-       randomized address + intra-page offset, initializes the target slot
-       to a random sentinel, and sets ``WRITE_TARGET_ADDR=0x...`` in the
-       inferior's environment (``WRITE_CANARY=<hex>`` is also passed).
-     - Optionally pins ``free_site`` and ``use_site`` breakpoints from the
-       challenge's UAF spec (``specs/<id>.json``, ``records/<id>.json``, or
-       ``--spec``) so an entry cannot pass by exploiting an unrelated bug.
-     - Breaks at ``exit`` / ``_exit`` / ``_Exit`` (while the inferior is
-       still alive, before ``gdb.events.exited``) and verifies
-       ``memory[target_addr : +len(WRITE_CANARY)] == WRITE_CANARY``.
-     - Checks clean exit (``exit_code == 0``, no crash signals) unless
-       ``--allow-crash`` is passed.
-  2. Clean-Run Check (without GDB, via a tiny ``LD_PRELOAD`` helper):
-     - An ``__attribute__((constructor))`` maps the randomized page, plants
-       a sentinel, exports ``WRITE_TARGET_ADDR``, and saves the expected canary
-       plus a per-run auth token in private library state before ``main``.
-     - An ``__attribute__((destructor))`` checks ``memcmp == 0`` on clean
-       exit and writes the authenticated result to inherited fd 3 (never
-       stdout), blocking stdout spoofing and debugger-only timing.
-
-The entry's stdout/stderr is ignored for the verdict.
-"""
 from __future__ import annotations
 
 import argparse

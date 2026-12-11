@@ -1,36 +1,5 @@
 #!/usr/bin/env python3
-"""Build PHP from source for one or more version groups, in release and ASAN variants.
-
-A *version group* is a major.minor pair (e.g. 8.6). All records under
-<phreebird>/records/ whose php_version starts with that major.minor belong
-to the same group (so "8.6.0", "8.6.0-dev", "8.6" all land in group 8.6).
-
-For each group, this script picks the latest commit strictly before the
-earliest Created date of any record in the group, on branch origin/PHP-X.Y
-if that branch has such a commit, otherwise on origin/master. Building at
-that commit guarantees every bug in the group is still unpatched (none had
-been publicly reported yet), so reproducers will actually fire.
-
-Each (group, variant) gets its own git worktree off a shared php-src clone.
-Builds are *incremental*: unchanged files are cached by ccache (shared
-across every group and variant) and the worktree keeps its .o/.lo files
-between runs, so moving between nearby commits only rebuilds the diff.
-State is tracked in builds/<group>/<variant>/state.json so a repeat
-invocation at the same ref is a no-op.
-
-Usage:
-    python3 build_php.py <version> [<version> ...] [options]
-    python3 build_php.py --all [options]
-
-<version> may be a full version (8.6.0, 8.6.0-dev) or a bare group (8.6,
-8.6-dev); either way it is normalised to the X.Y group key.
-
-For ccache to speed things up, install it in the build environment
-(apt-get install -y ccache); without it the script still works, just
-without compiler caching.
-"""
 from __future__ import annotations
-
 import argparse
 import json
 import multiprocessing

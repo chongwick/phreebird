@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""Generate specs/<id>.json files from ASan outputs in records/<id>.json.
-
-Reads each record's ``reproduction.asan.sanitizer_report`` (when present and
-reporting a ``heap-use-after-free``), resolves the ``free_site`` and
-``use_site`` frames in ``php-src``, extracts candidate ``free_ptr`` and
-``use_ptr`` C expressions from the corresponding source lines, and writes
-``specs/<id>.json`` compatible with ``reclaim_oracle.py``, ``read_oracle_2.py``,
-and ``write_oracle.py``.
-
-Usage:
-    python3 generate_specs.py [<id> ...] [--overwrite] [--dry-run]
-"""
 from __future__ import annotations
 
 import argparse

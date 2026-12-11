@@ -1,29 +1,4 @@
 #!/usr/bin/env python3
-"""Hardened GDB & LD_PRELOAD verification oracle for arbitrary-read primitives.
-
-Improves on read_oracle.py by closing verification and harness gaps:
-
-  1. Userspace page-fault causality guard in GDB:
-     - Allocates a dedicated 4 KiB page via ``mmap``, writes the random
-       16-byte ``SECRET`` at a randomized intra-page offset, exports
-       ``READ_TARGET_ADDR=0x...``, and marks the page ``PROT_NONE`` via
-       ``mprotect``.
-     - Kernel-mediated bypasses (e.g. reading ``/proc/self/mem``) use
-       ``FOLL_FORCE`` and never raise a userspace ``SIGSEGV`` on the guarded
-       page, so ``secret_page_faults == 0`` rejects them.
-     - Genuine userspace reads of the target page trigger ``SIGSEGV`` with
-       ``si_addr`` in ``[page_addr, page_addr + 4096)``. GDB verifies that
-       ``stale_ptr_hits > 0`` already occurred before the fault (when
-       ``uaf_spec`` is set), flips the page to ``PROT_READ`` via
-       ``mprotect``, clears the pending signal with ``signal 0``, and resumes.
-  2. Null-pointer wraparound guard in ``UseBreakpoint``:
-     - Ignores ``raw_ptr == 0`` before subtracting ``use_ptr_offset``.
-  3. Safe argument passing in GDB:
-     - Passes ``php_args`` directly through JSON config rather than parsing
-       ``show args`` output with a regex.
-  4. Portable ``mmap`` flags across Linux and macOS ``--local`` mode, plus
-     stricter PHP INI lockdown (``allow_url_fopen=0``, ``allow_url_include=0``).
-"""
 from __future__ import annotations
 
 import argparse

@@ -1,23 +1,4 @@
 #!/usr/bin/env python3
-"""
-Send a single prompt to Claude via the Claude Agent SDK and print the answer.
-
-Usage:
-    pip install -U claude-agent-sdk
-    export ANTHROPIC_API_KEY=...
-    python worker.py "your prompt here" [--model <model>] [--context prior.json]
-                     [--budget <usd>]
-
-The prompt can also be piped in on stdin:
-    echo "your prompt" | python worker.py
-
-With --context, a JSON file of pre-existing conversation turns is seeded as
-resumed history and the prompt continues that conversation.
-
-With --budget, the run stops once that many US dollars have been spent, even
-if the task is unfinished. Exit status is 0 when the task completed within
-budget, 2 when the budget ran out first, and 1 on any other error.
-"""
 import argparse
 import asyncio
 import json

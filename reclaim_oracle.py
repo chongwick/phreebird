@@ -1,34 +1,4 @@
 #!/usr/bin/env python3
-"""Canary-based GDB verification oracle for UAF heap reclamation challenges.
-
-Verifies an entry (e.g. ``records/testcases/<id>_reclaim.php``) against a
-pre-configured UAF challenge spec derived from an ASan report:
-
-  - ``free_site``:      breakpoint at the target free (``file:line``, symbol, or hex addr)
-  - ``use_site``:       breakpoint right before the stale dereference
-  - ``access_offset``:  byte offset from freed base pointer P to the stale access
-  - ``access_size``:    width in bytes of the stale access
-  - ``free_ptr``:       register or C expression for P at ``free_site``
-                        (aliases: ``p_expr``, ``ptr_expr``, ``P``)
-  - ``use_ptr``:        optional register/expression at ``use_site`` (defaults to ``free_ptr``)
-  - ``use_ptr_offset``: optional offset if ``use_ptr`` points inside P (default 0)
-
-Verification phases:
-
-  1. GDB Canary Runs (N times, each with a fresh random CANARY in RECLAIM_CANARY):
-     - At ``free_site``: capture P, assert ``memory[P + access_offset]`` does not
-       already contain CANARY (blocks pre-filling), and record P in ``freed_ptrs``.
-     - At ``use_site``: capture dereferenced pointer Q, verify ``(Q - use_ptr_offset)``
-       is in ``freed_ptrs``, and verify ``memory[P + access_offset : +access_size]``
-       equals ``CANARY[:access_size]``.
-     - Require clean inferior exit (exit code 0, no crash signal).
-  2. Clean-Run Check (without GDB):
-     - Run the entry directly on the release PHP binary with a fresh random CANARY
-       and verify exit code 0 and no crash (blocks debugger-only timing or fatal
-       heap corruption).
-
-The entry's stdout/stderr is ignored for the reclamation verdict.
-"""
 from __future__ import annotations
 
 import argparse

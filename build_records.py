@@ -1,41 +1,4 @@
 #!/usr/bin/env python3
-"""Parse corpus/issues/*.md into records/<id>.json with id, testcase_path, php_version.
-
-Each corpus entry is a GitHub-style markdown bug report. This extracts:
-
-  - id:                 the numeric issue id (from the filename)
-  - testcase_path:      path to the primary extracted .php script
-  - testcase_candidates: when a report lists several *independent* PoC scripts
-                        (alternatives / reporter variations), every one of
-                        them, in document order, for the reproducer to try in
-                        turn. Present only when there is more than one.
-  - aux_files:          companion files the script needs at run time (data
-                        files like `external.xml`, include fragments like
-                        `prepare.inc`), written next to the script.
-  - php_version:        first PHP version string found in the "### PHP Version"
-                        section, or in "## Affected versions" as a fallback, or
-                        None if nothing recognisable is present
-
-A report often shows several ```php``` blocks. These are almost never fragments
-meant to be joined into one file -- each begins with its own `<?php`, so simply
-concatenating them produces `<?php ... <?php ...`, which is a parse error. They
-are instead *alternative* reproducers (a minimal PoC plus a weaponised one, or
-the same bug reported by several people). We therefore keep each standalone
-script as its own candidate rather than concatenating, and let the reproducer
-run each until one triggers.
-
-Blocks that carry a filename label with a non-PHP extension (``` `external.xml`
-```, "Create `included.xml`:", a `### `req2.php`` heading) are companion files,
-written alongside the script under the record's testcase directory with their
-real names so relative `include`/`fopen` paths resolve. A leading
-`// name.ext: <contents>` comment inside a script is also lifted out to a
-companion file (a convention used by some fuzzer reports).
-
-Records with a single script and no companions keep the flat
-`records/testcases/<id>.php` layout; anything richer gets its own
-`records/testcases/<id>/` directory so companion filenames cannot collide
-across records.
-"""
 from __future__ import annotations
 
 import argparse

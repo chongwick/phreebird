@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""Score and classify records/*.json using the super-increasing weighted sum.
-
-Computes:
-    S = (10 / W) * (w_rel * r + w_rec * p_rec + w_rd * p_rd + w_wr * p_wr)
-where (w_rel, w_rec, w_rd, w_wr) = (1, 2, 4, 8) and W = 15, and maps S to:
-    - Low      (S < 1.0)
-    - Medium   (1.0 <= S < 3.0)
-    - High     (3.0 <= S < 5.5)
-    - Critical (S >= 5.5)
-
-Usage:
-    python3 score_records.py [<id> ...] [--records-dir records] [--json]
-"""
 from __future__ import annotations
 
 import argparse
